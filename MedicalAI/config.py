@@ -29,4 +29,6 @@ PAPER_DATASET_MODEL = "ahmedabdelwahed/Medical_papers_title_and_abstract_NLP_dat
 
 RAG_SIMILARITY = "0.75"
 
-CLASSIFICATION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/predict"
+CLASSIFICATION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/classification"
+DETECTION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/detection"
+SEGMENTATION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/segmentation"

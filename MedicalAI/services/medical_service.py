@@ -4,11 +4,88 @@ from datetime import datetime
 from modules.sentence_transformer import encode, list_encode
 from datasets import load_dataset
 from config import QA_DATASET_MODEL, PAPER_DATASET_MODEL
-from modules.dicomdir_processor import process_dicom_zip, dicom_research_process
+from modules.dicomdir_processor import process_dicom_zip, dicom_analyze_process
 from modules.ai_processor import run_vlm_generator, run_llm_generator
 from services.rag_service import RAGService
+from typing import Any
 import matplotlib.pyplot as plt
 import io, base64
+import json
+
+def _vlm_analyze(image_data_info: list[dict[str, Any]]):
+    image_info_lines = []
+    image_batches = []
+    for data_info in image_data_info:
+        seg_info = data_info.get("segmentations")
+        for seg in seg_info:
+            image_batches.append(seg.get("mask"))
+            image_index = len(image_batches)
+            image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {seg.get("label", "")}, Segmentation Mask")
+            del seg["mask"]
+
+        image_data = data_info.get("image").get("data")
+        image_batches.append(image_data)
+        image_index = len(image_batches)
+        image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {seg.get("label")}, Original MRI")
+
+        del data_info["image"]["data"]
+        
+    image_info = "\n".join(image_info_lines)
+
+    vlm_prompt = f"""
+
+                You are an expert musculoskeletal radiologist.
+
+                Images are already attached.
+                The JSON metadata below corresponds to the attached images.
+
+                Do NOT explain your reasoning.
+                Do NOT describe your plan.
+                Do NOT ask for additional images.
+                Do NOT ask for additional information.
+
+                Immediately analyze the attached images.
+
+                Use the AI classification, detection and segmentation results only as supporting evidence.
+                Verify every finding against Images.
+
+                Output ONLY the final radiology report.
+
+                Attached image mapping:
+                {image_info}
+
+                Analysis metadata:
+                {json.dumps(image_data_info, indent=2, ensure_ascii=False)}
+
+                Each segmentation mask belongs to the original image with the same
+                series description and slice number.
+
+                Treat classification, detection, and segmentation results as uncertain
+                supporting evidence. Verify them against the original images.
+
+                Your response must contain only the final report.
+
+                Do not output:
+
+                - introductions
+                - acknowledgements
+                - explanations
+                - plans
+                - reasoning
+                - markdown
+                - bullet points
+
+                Output only the final report.
+                """
+
+    chatMessage = [{"role": "user", "content": vlm_prompt, "images": image_batches}]
+    vlm_response = run_vlm_generator(chatMessage)
+
+    result_text = ""
+    for chunk in vlm_response:
+        result_text += chunk
+
+    return result_text
 
 def _find_body_part(total_slices: int, target_modality: str, pixel_buffers):
     if total_slices > 5:
@@ -280,14 +357,64 @@ class MedicalService:
             execute_non_query(query, params)
 
     @staticmethod
-    def dicom_file_detaile_research(uploaded_file, user_id: str):
+    def dicom_file_detaile_analyze(uploaded_file, user_id: str):
         medi_info = Mediinfo()
         medi_info.file_name = uploaded_file.name
         medi_info.member_id = user_id
 
         yield {"status": "DICOM파일의 분석을 시작합니다..."}
-        dicom_research_process(uploaded_file)
+        image_data_info = dicom_analyze_process(uploaded_file)
+        patientsex = image_data_info[0].get("patientsex")
+        patientage = image_data_info[0].get("patientage")
+        modality = image_data_info[0].get("modality")
+        body_part = image_data_info[0].get("body_part")
         
+        medi_info.modality = modality
+        medi_info.body_part = body_part
+        yield {"status": "DICOM파일 분석을 완료하였습니다..."}
+
+        yield {"status": "이미지를 분석합니다..."}
+        vlm_report = _vlm_analyze(image_data_info)
+        print(f"vlm_report: {vlm_report}")
+        yield {"status": "이미지를 분석이 끝났습니다..."}
+
+        yield {"status": "분석 데이터의 재검증을 위한 데이터를 조회 합니다..."}
+        rag_data = _get_rag_data(vlm_report)
+        
+        yield {"status": "재검증을 위한 데이터와 분석 데이터를 LLM에게 전송합니다..."}
+        verification_prompt = f"""
+                            You are a Senior Radiologist and a Medical Report Validation AI.\n
+                            Your primary mission is to verify the [VLM Draft Interpretation] against the provided [Medical Guideline Reference Standard].\n\n
+                            [RAG CONTEXT VALIDATION DIRECTIVE]:\n
+                            - Carefully assess the semantic correlation between the [VLM Draft Interpretation] and the [Medical Guideline Reference Standard].\n
+                            - IF the provided Guideline is irrelevant, inapplicable, or mismatches the anatomical site/pathology of the patient's case, you MUST COMPLETELY DISCARD the Guideline.\n
+                            - Never let irrelevant guidelines alter, distort, or corrupt the accurate findings of the initial VLM draft interpretation. Depend solely on the verified imaging findings if a mismatch occurs.\n\n
+                            [Medical Guideline Reference Standard]\n
+                            {rag_data}\n\n
+                            [Patient Metadata]\n
+                            - Patient Sex: {patientsex} | Patient Age: {patientage}\n\n
+                            [VLM Draft Interpretation]\n
+                            {vlm_report}\n\n
+                            [Action Guidelines]\n
+                            1. If the draft deviates from the reference standard, contains medical distortions (hallucinations), or shows logical contradictions, correct them strictly based on the reference standard.\n
+                            2. Filter out any fictional disease names or diagnoses not explicitly stated in the reference standard that are based on excessive speculation.\n
+                            3. The final output must be formatted as a structured 'Final Comprehensive Medical Report' including the patient metadata.\n
+                            4. Exclude all validation processes, justifications, or introductory remarks. Output ONLY the body of the 'Final Medical Report'.
+                            """.strip()
+
+        chatMessage = [{"role": "user", "content": verification_prompt}]
+
+        llm_result = run_llm_generator(chatMessage)
+
+        llm_text = ""
+        for chunk in llm_result:
+            if chunk:
+                llm_text += chunk
+
+        medi_info.analyzed_text = llm_text
+        save_result = MedicalService.save_my_mediinfo(medi_info)
+        if save_result:
+            yield {"status": "성공적으로 분석 내용을 저장 하였습니다."}
 
     @staticmethod
     def dicom_file_process(uploaded_file, user_id:str):
@@ -326,7 +453,7 @@ class MedicalService:
                         vlm_report += chunk
 
             print(f"vlm_report: {vlm_report}")
-            yield {"status": "판독 데이터를 재검증 데이터를 조회 합니다..."}
+            yield {"status": "판독 데이터의 재검증 데이터를 조회 합니다..."}
             rag_data = _get_rag_data(vlm_report)
 
             yield {"status": "재검증을 위한 데이터와 분석 데이터를 LLM에게 전송합니다..."}

@@ -105,3 +105,30 @@ def classification_api(image_info: list[dict[str, Any]]):
     response.raise_for_status()
     
     return response.json()
+
+def detection_api(detection_info: list[dict[str, Any]]):
+    files = []
+    for metadata in detection_info:
+        image = metadata.get("image_buffer")
+        image.seek(0)
+        files.append(("images", (f"{metadata.get("description")}_{metadata.get("slice_number")}.png", image, "image/png)")))
+        del metadata["image_buffer"]
+
+    # print(f"detection_info: {detection_info}")
+    response = requests.post(config.DETECTION_API_URL, data={"detection_info": json.dumps(detection_info)}, files=files)
+    response.raise_for_status()
+
+    return response.json()
+
+def segmentation_api(segmentation_info: list[dict[str, Any]]):
+    files = []
+    for metadata in segmentation_info:
+        image = metadata.get("image_buffer")
+        image.seek(0)
+        files.append(("images", (f"{metadata.get("description")}_{metadata.get("slice_number")}.png", image, "image/png")))
+        del metadata["image_buffer"]
+
+    response = requests.post(config.SEGMENTATION_API_URL, data={"segmentation_info": json.dumps(segmentation_info)}, files=files)
+    response.raise_for_status()
+
+    return response.json()

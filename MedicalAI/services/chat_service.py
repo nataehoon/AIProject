@@ -149,6 +149,7 @@ class ChatService:
                                 - ANKLE
                                 - WRIST
                                 - ELBOW
+                                - SPINE
 
                                 If the question involves multiple joints, include all relevant body parts.
                                 If the question is not about a specific joint, return an empty array.
