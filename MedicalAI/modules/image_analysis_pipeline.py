@@ -37,7 +37,10 @@ def MRI_classification(series_map: dict[str, list[Dataset]]):
             image_buffers.append(image_buffer)
 
         image_info.append({
-            "": "",
+            "patientsex": getattr(selected_series, "PatientSex", ""),
+            "patientage": getattr(selected_series, "PatientAge", ""),
+            "patientsize": getattr(selected_series, "PatientSize", ""),
+            "patientweight": getattr(selected_series, "PatientWeight", ""),
             "modality": getattr(selected_series, "Modality", ""),
             "bodypartexamined": str(getattr(selected_series, "BodyPartExamined", "")),
             "studydescription": str(getattr(selected_series, "StudyDescription", "")),
@@ -76,6 +79,8 @@ def MRI_classification(series_map: dict[str, list[Dataset]]):
                 body_part = "ANKLE"
 
             image_data_info.append({
+                "patientsex": results.get("patientsex"),
+                "patientage": results.get("patientage"),
                 "modality": results.get("modality"),
                 "body_part": body_part,
                 "description": results.get("description"),
