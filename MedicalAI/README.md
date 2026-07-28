@@ -1,277 +1,354 @@
 # MedicalAI
 
-> DICOM 의료 영상을 분석하고, 의료 지식 검색(RAG)을 통해 AI 판독 초안을 검증하는 Streamlit 기반 의료 영상 연구 프로젝트
+<div align="center">
 
-MedicalAI는 DICOMDIR가 포함된 의료 영상 ZIP 파일에서 환자 메타데이터와 영상 프레임을 추출하고, Vision Language Model(VLM)이 생성한 판독 초안을 의료 Q&A 및 논문 데이터에 기반한 Retrieval-Augmented Generation(RAG)으로 보강한 뒤, Large Language Model(LLM)을 통해 최종 보고서 형태로 정리하는 애플리케이션입니다. 저장된 사용자별 분석 결과를 대화 문맥으로 활용하는 의료 채팅 인터페이스도 제공합니다.
+### DICOM MRI를 구조화된 근거와 함께 해석하는 멀티모달 의료 AI 파이프라인
 
-현재 프로젝트는 **연구·학습 목적의 프로토타입**입니다. 생성 결과는 의료진의 진단이나 소견을 대체하지 않으며, 실제 임상 의사결정에 사용해서는 안 됩니다.
+**DICOM 전처리 · Vision AI Cascade · VLM 판독 · RAG 검증 · 의료 데이터 기반 Chat**
 
-## 핵심 목표
+<br />
 
-의료 영상 AI는 영상을 해석하는 능력뿐 아니라 결과의 근거와 일관성을 함께 관리해야 합니다. MedicalAI는 다음 흐름을 하나의 애플리케이션으로 연결하는 것을 목표로 합니다.
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.58-FF4B4B?style=flat-square&logo=streamlit&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688?style=flat-square&logo=fastapi&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-2.13-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL%20%2B%20pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![License](https://img.shields.io/badge/purpose-research%20prototype-6B7280?style=flat-square)
 
-1. DICOM 데이터를 안전하게 읽고 환자·검사 메타데이터를 구조화합니다.
-2. CR 및 MR 영상에서 대표 프레임을 선택해 멀티모달 모델에 전달합니다.
-3. VLM이 영상 기반의 1차 판독 초안을 생성합니다.
-4. 초안을 임베딩하고, 벡터 데이터베이스에서 관련 의료 Q&A와 논문 문맥을 검색합니다.
-5. LLM이 검색 문맥과 초안을 비교해 최종 의료 보고서 형식으로 정리합니다.
-6. 분석 결과와 RAG 데이터 버전을 PostgreSQL에 저장하고 관리합니다.
-7. 사용자별 의료 분석 결과와 요약된 대화 문맥을 바탕으로 후속 의료 질문에 스트리밍으로 답변합니다.
+</div>
 
-## 주요 기능
+> MedicalAI는 DICOM MRI에서 이상 가능성이 있는 슬라이스를 선별하고 병변 후보를 탐지·분할한 뒤, VLM 판독 초안을 의료 Q&A와 논문 기반 RAG로 재검증하는 연구용 프로토타입입니다.
 
-### DICOM 영상 분석
+---
 
-- `DICOMDIR`가 포함된 ZIP 파일 업로드
-- 환자명, 환자 ID, 검사 일자, 촬영 부위 자동 추출
-- CR(Computed Radiography) 및 MR(Magnetic Resonance) 프레임 수집
-- 검사 프레임 수에 따라 대표 슬라이스를 샘플링
-- 선택한 프레임을 PNG/Base64로 변환해 VLM에 전달
-- 촬영 부위가 확인되지 않은 경우 AI를 통한 부위 분류 보조
+## 프로젝트 한눈에 보기
 
-### 하이브리드 AI 판독
+의료 영상 분석에서는 모든 슬라이스를 하나의 생성형 모델에 그대로 전달하는 방식만으로는 **추론 비용**, **병변 위치에 대한 설명력**, **생성 결과의 근거 부족**을 함께 해결하기 어렵습니다.
 
-- VLM을 이용한 영상 기반 판독 초안 생성
-- 초안 텍스트를 한국어 문장 임베딩 모델로 벡터화
-- pgvector 코사인 거리 연산을 이용한 유사 의료 지식 검색
-- 의료 Q&A 1건과 논문 청크 1건을 참조 문맥으로 구성
-- LLM을 이용한 초안 검증 및 최종 보고서 생성
-- 처리 상태를 Streamlit UI에 단계별로 표시
+MedicalAI는 이 문제를 하나의 거대한 모델에 맡기지 않고 역할별 파이프라인으로 분리했습니다.
 
-### RAG 지식 파이프라인
+| 해결하려는 문제 | 설계 선택 | 기대 효과 |
+| --- | --- | --- |
+| 전체 MRI 볼륨의 높은 추론 비용 | BiomedCLIP으로 의미 있는 슬라이스 우선 선별 | 후속 모델의 입력 범위 축소 |
+| 생성형 모델만으로 병변 위치를 특정하기 어려움 | Grounding DINO 탐지 → MedSAM 분할 | 좌표와 마스크를 보조 근거로 제공 |
+| 제한된 GPU 메모리 | 요청 단계마다 모델을 하나만 적재하고 즉시 해제 | 단일 GPU에서도 3단계 비전 파이프라인 운용 |
+| VLM 판독의 환각 가능성 | 판독문을 검색 질의로 재작성한 뒤 pgvector RAG 수행 | 의료 Q&A·논문과 비교 가능한 검증 문맥 확보 |
+| 지식 데이터 갱신 중 서비스 검색 품질 변동 | staging / production 분리와 활성 버전 관리 | 수집 시점과 서비스 반영 시점 분리 |
+| 모든 채팅 질문에 동일한 RAG 비용 발생 | Router LLM으로 검색 여부·소스·신체 부위 결정 | 질문 의도에 맞는 조건부 검색 |
 
-- Hugging Face의 의료 Q&A 및 의학 논문 데이터셋 수집
-- Q&A 질문·답변 결합 및 논문 초록 청킹
-- `BM-K/KoSimCSE-roberta-multitask` 기반 768차원 임베딩 생성
-- staging 테이블에 날짜별 버전으로 적재
-- 최근 3개 staging 버전 유지
-- 선택한 버전을 production 테이블로 승격하고 활성 버전 관리
+### 구현 범위
 
-### 사용자 및 결과 관리
+- DICOM ZIP 업로드 및 `PixelData` 기반 시리즈 그룹화
+- MR 슬라이스 정규화 및 PNG 변환
+- BiomedCLIP 기반 zero-shot 슬라이스 분류
+- Grounding DINO 기반 병변 후보 bounding box 탐지
+- MedSAM 기반 관심 영역 segmentation mask 생성
+- 원본 영상·마스크·구조화 메타데이터를 결합한 VLM 판독
+- KoSimCSE 임베딩과 PostgreSQL `pgvector` 기반 의료 지식 검색
+- RAG 문맥을 이용한 LLM 최종 보고서 검증
+- 사용자별 분석 결과 저장 및 의료 데이터 기반 후속 채팅
+- JWT·쿠키 기반 로그인과 Streamlit 멀티페이지 UI
 
-- Streamlit 기반 로그인 화면
-- JWT 발급 및 쿠키 기반 로그인 세션 유지
-- 사용자별 분석 파일 중복 확인
-- 사용자별 DICOM 분석 결과 저장
-- 수집한 RAG 데이터와 활성 버전 조회
+---
 
-### 의료 데이터 기반 채팅
-
-- 로그인한 사용자의 `mediinfo` 분석 결과를 조회해 시스템 문맥으로 구성
-- 저장된 촬영 부위와 분석 보고서를 바탕으로 후속 질문 처리
-- 직전 AI 답변과 현재 사용자 질문을 최근 대화 문맥으로 유지
-- 기존 요약과 최근 대화를 LLM으로 통합해 세션 내 장기 문맥 압축
-- 질문 분석, 의료 데이터 조회, 요약, LLM 전달 상태를 UI에 단계별 표시
-- 생성되는 답변을 Streamlit 채팅 화면에 실시간 스트리밍
-
-## 전체 아키텍처
+## System Architecture
 
 ```mermaid
 flowchart LR
-    U["사용자"] --> UI["Streamlit UI"]
-    UI --> AUTH["인증 서비스"]
-    UI --> CHAT["의료 채팅 서비스"]
-    UI --> DICOM["DICOM 처리기"]
-    DICOM --> META["환자·검사 메타데이터"]
-    DICOM --> FRAME["CR / MR 대표 프레임"]
-    META --> VLM["Vision Language Model"]
-    FRAME --> VLM
-    VLM --> DRAFT["1차 판독 초안"]
-    DRAFT --> EMB["Sentence Transformer"]
-    EMB --> RAG["RAG 검색 서비스"]
-    RAG <--> PG["PostgreSQL + pgvector"]
-    RAG --> CONTEXT["의료 Q&A + 논문 문맥"]
-    DRAFT --> LLM["Large Language Model"]
-    CONTEXT --> LLM
-    LLM --> REPORT["최종 의료 보고서"]
-    REPORT --> PG
-    REPORT --> UI
-    CHAT <--> PG
-    CHAT --> LLM
-    LLM --> CHAT
-    AUTH <--> PG
+    User["사용자"] --> UI["Streamlit UI"]
+
+    subgraph APP["Application"]
+        UI --> Auth["Member Service"]
+        UI --> Medical["Medical Service"]
+        UI --> Chat["Chat Service"]
+        Medical --> DICOM["DICOM Processor"]
+        Medical --> VisionClient["Vision API Client"]
+        Medical --> AIClient["VLM / LLM Client"]
+        Medical --> RAG["RAG Service"]
+        Chat --> Router["Router LLM"]
+        Chat --> RAG
+        Chat --> AIClient
+    end
+
+    subgraph VISION["Local Vision Inference API · FastAPI"]
+        VisionClient --> CLIP["BiomedCLIP<br/>Slice Classification"]
+        CLIP --> DINO["Grounding DINO<br/>Object Detection"]
+        DINO --> SAM["MedSAM<br/>Segmentation"]
+    end
+
+    subgraph KNOWLEDGE["Knowledge & Persistence"]
+        RAG --> Embed["KoSimCSE<br/>768-d Embedding"]
+        Embed <--> PG[("PostgreSQL<br/>pgvector")]
+        Auth <--> PG
+        Medical <--> PG
+        Chat <--> PG
+        HF["Hugging Face<br/>MedQuAD + Papers"] --> Stage["Staging Versions"]
+        Stage --> Prod["Active Production Version"]
+        Prod --> PG
+    end
+
+    SAM --> AIClient
+    AIClient --> ModelAPI["OpenAI-compatible<br/>MedGemma API"]
 ```
 
-### 계층별 역할
+### 계층별 책임
 
-| 계층 | 주요 파일 | 역할 |
+| Layer | 주요 모듈 | 책임 |
 | --- | --- | --- |
-| Presentation | `home.py`, `view/` | 페이지 라우팅, 로그인, DICOM 업로드, 채팅, 분석 진행 상태와 결과 표시 |
-| Service | `services/` | 인증, 의료 데이터 저장, 의료 채팅 문맥 구성, RAG 데이터 동기화·버전 관리, 검색 흐름 조정 |
-| AI / Processing | `modules/ai_processor.py` | VLM 요청, RAG 연결, LLM 검증 및 스트리밍 응답 처리 |
-| DICOM | `modules/dicomdir_processor.py` | ZIP/DICOMDIR 탐색, 메타데이터와 픽셀 배열 추출 |
-| Embedding | `modules/sentence_transformer.py` | 텍스트를 768차원 임베딩으로 변환 |
-| Persistence | `modules/db_repository.py` | PostgreSQL 커넥션 풀과 쿼리·트랜잭션 공통 처리 |
-| Domain Model | `models/` | 사용자, 분석 결과, AI 요청, RAG 원천 데이터 DTO 정의 |
-| Database Design | `database/medicalAI.vuerd` | ERD 설계 파일 |
+| Presentation | `home.py`, `view/` | 로그인, 페이지 라우팅, 파일 업로드, 진행 상태, 채팅 스트리밍 |
+| Application Service | `services/` | 분석 유스케이스 조정, RAG 검색, 채팅 라우팅, 인증 |
+| Medical Image Processing | `modules/dicomdir_processor.py`, `modules/image_analysis_pipeline.py` | DICOM 로드, 시리즈 그룹화, 영상 정규화, 비전 단계 연결 |
+| AI Gateway | `modules/ai_processor.py` | Vision API, Router LLM, VLM, LLM 요청 규격 통합 |
+| Vision Inference | `modules/local_vision_api.py` | BiomedCLIP·Grounding DINO·MedSAM 추론 및 GPU 수명주기 관리 |
+| Persistence | `modules/db_repository.py` | PostgreSQL connection pool, 쿼리, 트랜잭션 |
+| Domain Model | `models/` | 사용자, 분석 결과, 버전, AI payload DTO |
 
-## 의료 영상 분석 흐름
+이 구조에서 Streamlit 화면은 모델을 직접 제어하지 않습니다. `MedicalService`가 분석 흐름을 조정하고, 이미지 처리와 외부 AI 호출, 검색, 저장을 각각 독립 모듈에 위임합니다.
+
+---
+
+## 핵심 파이프라인 1 — MRI 분석
 
 ```mermaid
 sequenceDiagram
+    autonumber
     actor User as 사용자
     participant UI as Streamlit
+    participant Service as MedicalService
     participant DICOM as DICOM Processor
-    participant VLM as VLM API
-    participant Vector as Embedding / pgvector
-    participant LLM as LLM API
+    participant Vision as Vision API
+    participant VLM as VLM
+    participant RAG as pgvector RAG
+    participant LLM as Validation LLM
     participant DB as PostgreSQL
 
     User->>UI: DICOM ZIP 업로드
-    UI->>DB: 동일 사용자·파일명 중복 확인
-    UI->>DICOM: ZIP 및 DICOMDIR 분석 요청
-    DICOM-->>UI: 메타데이터와 CR/MR 픽셀 배열
-    UI->>VLM: 대표 프레임 + 환자 메타데이터
-    VLM-->>UI: 영상 판독 초안
-    UI->>Vector: 초안 임베딩 및 유사 지식 검색
-    Vector-->>UI: 관련 Q&A + 논문 청크
-    UI->>LLM: 초안 + 검색 문맥 검증 요청
-    LLM-->>UI: 최종 의료 보고서
-    UI->>DB: 사용자별 분석 결과 저장
-    UI-->>User: 처리 상태 및 완료 결과 표시
+    UI->>Service: 분석 요청
+    Service->>DICOM: DICOM 탐색 및 시리즈 그룹화
+    DICOM-->>Service: 정규화된 MR 슬라이스 + 메타데이터
+    Service->>Vision: 전체 슬라이스 분류
+    Vision-->>Service: 이상 가능 슬라이스 + label + score
+    Service->>Vision: label 기반 병변 후보 탐지
+    Vision-->>Service: bounding boxes
+    Service->>Vision: box 기반 분할
+    Vision-->>Service: segmentation masks + IoU
+    Service->>VLM: 원본 영상 + 마스크 + AI 메타데이터
+    VLM-->>Service: 판독 초안
+    Service->>RAG: 초안 기반 검색 질의
+    RAG-->>Service: 관련 Q&A + 논문 Top-k
+    Service->>LLM: 초안 + 검색 문맥 검증
+    LLM-->>Service: 최종 의료 보고서
+    Service->>DB: 사용자별 결과 저장
+    Service-->>UI: 단계별 상태 반환
 ```
 
-### 1. DICOM 전처리
+### 1. DICOM을 모델 입력 단위로 구조화
 
-`process_dicom_zip()`은 업로드된 ZIP을 메모리에서 열고 `DICOMDIR` 및 참조 영상 파일을 찾습니다. DICOM 디렉터리 레코드를 순회하면서 `PATIENT`, `STUDY`, `SERIES`, `IMAGE` 정보를 결합하고 유효한 2차원 이상의 픽셀 배열을 modality별 버퍼에 저장합니다.
+`dicom_analyze_process()`는 ZIP 내부 파일을 순회하면서 실제 `PixelData`가 있는 DICOM만 수집합니다. 이후 `SeriesInstanceUID`를 기준으로 슬라이스를 그룹화해 서로 다른 시리즈가 섞이지 않도록 합니다.
 
-현재 픽셀 버퍼는 `CR`, `MR`을 대상으로 구성되어 있습니다. 프레임이 많은 경우 전체 볼륨을 모두 전송하지 않고 일정 비율의 대표 슬라이스를 선택해 추론 비용과 요청 크기를 줄입니다.
+각 MR 슬라이스는 min-max normalization 후 RGB PNG로 변환되며, 다음 메타데이터와 함께 파이프라인을 통과합니다.
 
-### 2. VLM 초안 생성
+```text
+modality → body_part → series_description → slice_number
+         → classification → detections → segmentations → image
+```
 
-선택한 프레임은 Matplotlib으로 렌더링한 뒤 PNG 형식의 Base64 문자열로 변환됩니다. 환자 정보, 검사 일자, modality별 해석 지침과 함께 OpenAI 호환 스트리밍 API 형식으로 VLM에 전달합니다.
-
-촬영 부위가 `UNKNOWN`인 경우 모델은 판독 초안과 함께 `SHOULDER`, `KNEE`, `HIP`, `ANKLE`, `WRIST`, `UNKNOWN` 중 하나를 구조화된 JSON으로 반환하도록 요청받습니다.
-
-### 3. RAG 검색
-
-VLM 초안을 Sentence Transformer로 임베딩한 후 활성 production 버전의 두 지식 저장소를 검색합니다.
-
-- 의료 Q&A: 질문과 전문가 답변
-- 의료 논문: 논문명, 초록 청크, 페이지 정보
-
-PostgreSQL의 pgvector 거리 연산자 `<=>`를 사용해 각 저장소에서 가장 유사한 문서 1건을 선택하고, 이를 최종 검증용 컨텍스트로 구성합니다.
-
-### 4. LLM 검증
-
-LLM은 VLM 초안과 검색된 의료 지식을 함께 입력받습니다. 검색 결과가 영상 또는 해부학적 부위와 관련이 없으면 해당 문맥을 버리고, 관련성이 있는 경우에만 초안의 모순이나 과도한 추론을 교정하도록 프롬프트가 구성되어 있습니다. 최종 출력은 검증 과정이나 내부 추론을 제외한 의료 보고서 본문입니다.
-
-## 의료 채팅 흐름
+### 2. 역할이 분리된 Vision AI Cascade
 
 ```mermaid
-sequenceDiagram
-    actor User as 사용자
-    participant UI as 채팅 UI
-    participant Chat as ChatService
-    participant DB as PostgreSQL
-    participant LLM as LLM API
-
-    User->>UI: 의료 질문 입력
-    UI->>Chat: 직전 대화 + 기존 요약 + 사용자 ID
-    Chat->>DB: 사용자별 mediinfo 조회
-    DB-->>Chat: 촬영 부위 + 분석 보고서
-    Chat->>LLM: 기존 요약과 최근 대화 통합 요청
-    LLM-->>Chat: 최신 대화 요약
-    Chat->>LLM: 의료 분석 문맥 + 요약 + 최근 질문
-    LLM-->>UI: 답변 스트리밍
-    UI-->>User: 처리 상태 및 답변 표시
+flowchart LR
+    MRI["MR Series"] --> C["① BiomedCLIP"]
+    C -->|"이상 가능 슬라이스 선별"| D["② Grounding DINO"]
+    D -->|"label-guided bbox"| S["③ MedSAM"]
+    S -->|"mask + IoU"| V["④ VLM"]
+    MRI -->|"원본 슬라이스"| V
+    C -->|"class / score"| V
+    D -->|"bbox / score"| V
+    V --> Draft["Radiology Draft"]
 ```
 
-채팅 화면은 전체 메시지를 Streamlit 세션에 표시하면서, LLM 요청에는 직전 AI 답변과 현재 질문을 전달합니다. `ChatService`는 기존 대화 요약과 최근 대화를 새로운 요약으로 통합하고, 로그인한 사용자의 `mediinfo`에서 촬영 부위와 분석 보고서를 조회해 시스템 문맥에 추가합니다. 생성된 요약은 세션 상태에 보관되어 다음 질문의 문맥으로 재사용됩니다.
+- **Classification — BiomedCLIP**
+  MRI 슬라이스와 의료 문장 후보를 동일 임베딩 공간에서 비교합니다. `Normal shoulder MRI`로 분류된 슬라이스는 후속 탐지 대상에서 제외하고, 이상 가능성이 있는 슬라이스만 전달합니다.
 
-현재 채팅 기록과 요약은 데이터베이스에 영구 저장되지 않으며 브라우저 세션 범위에서만 유지됩니다. 해당 사용자에게 저장된 의료 분석 결과가 없어도 일반 LLM 질의는 계속 진행됩니다.
+- **Detection — Grounding DINO**
+  분류 결과의 label을 text prompt로 사용해 해당 구조 또는 병변 후보의 `bbox_xyxy`를 생성합니다.
 
-## RAG 데이터 수명 주기
+- **Segmentation — MedSAM**
+  탐지 box를 prompt로 받아 pixel-level mask와 IoU score를 생성합니다.
+
+- **Interpretation — VLM**
+  원본 MRI, segmentation mask, 분류 점수, 탐지 좌표를 함께 받아 최종 판독 초안을 작성합니다. 앞선 모델의 결과는 확정 진단이 아니라 VLM이 원본 영상과 대조해야 하는 **보조 근거**로 명시합니다.
+
+### 3. 제한된 GPU를 위한 모델 수명주기
+
+세 비전 모델을 동시에 GPU에 올리지 않습니다. FastAPI의 `VisionModelManager`가 아래 수명주기를 강제합니다.
+
+```text
+request lock
+  → target model load
+  → inference_mode 추론
+  → response 생성
+  → CPU 이동 및 참조 해제
+  → CUDA cache 정리
+  → next stage
+```
+
+`asyncio.Lock`으로 동시 요청의 모델 교체 충돌을 방지하고, `active_model` 상태로 둘 이상의 모델이 동시에 적재되는 실수를 차단합니다. 처리량보다 **예측 가능한 VRAM 사용량**을 우선한 프로토타입 설계입니다.
+
+### 4. RAG 기반 보고서 검증
+
+VLM 초안을 그대로 검색하지 않고 LLM이 임상적으로 중요한 소견만 남긴 검색 문장으로 먼저 재작성합니다. 검색 문장은 KoSimCSE로 정규화된 768차원 벡터가 되고, 활성 production 버전 안에서 코사인 유사도를 계산합니다.
+
+```sql
+1 - (embedding <=> query_vector) >= 0.75
+ORDER BY embedding <=> query_vector
+LIMIT 3
+```
+
+Q&A와 논문에서 각각 최대 3건을 가져오며, 검증 LLM에는 검색 문맥이 해부학적 부위나 병리와 맞지 않으면 폐기하도록 지시합니다. 즉, RAG를 판독 결과를 무조건 덮어쓰는 정답지가 아니라 **불일치와 과도한 추론을 점검하는 검증 레이어**로 사용합니다.
+
+---
+
+## 핵심 파이프라인 2 — Router 기반 의료 채팅
 
 ```mermaid
 flowchart TD
-    HF1["MedQuAD"] --> QA["Q&A 정제 및 결합"]
-    HF2["Medical Papers Dataset"] --> CHUNK["논문 초록 1,000자 청킹"]
-    QA --> MODEL["KoSimCSE 임베딩"]
-    CHUNK --> MODEL
-    MODEL --> STAGE["Staging 테이블\n날짜별 버전"]
-    STAGE --> FIFO["최근 3개 버전 유지"]
-    FIFO --> SELECT["관리 화면에서 버전 선택"]
-    SELECT --> PROD["Production 테이블 승격"]
-    PROD --> ACTIVE["활성 버전 검색"]
+    Q["사용자 질문 + 최근 문맥"] --> Router["Router LLM"]
+    Router --> Decision{"Retrieval required?"}
+    Decision -->|No| Direct["Direct answer"]
+    Decision -->|Yes| Source{"Source routing"}
+    Source --> QA["Medical Q&A"]
+    Source --> Paper["Medical Papers"]
+    Source --> Both["Q&A + Papers"]
+    Router --> Part["Body-part routing"]
+    Part --> Report["사용자별 저장 판독문"]
+    QA --> Context["Prompt Context"]
+    Paper --> Context
+    Both --> Context
+    Report --> Context
+    Direct --> LLM["Medical LLM"]
+    Context --> LLM
+    LLM --> Stream["Streamlit streaming response"]
 ```
 
-사용하는 기본 데이터셋과 모델은 `config.py`에서 관리합니다.
+Router는 질문마다 다음 정보를 JSON으로 반환합니다.
 
-| 구분 | 기본값 |
+| 필드 | 사용 목적 |
 | --- | --- |
-| Q&A 데이터셋 | `lavita/MedQuAD` |
-| 논문 데이터셋 | `ahmedabdelwahed/Medical_papers_title_and_abstract_NLP_dataset` |
-| 임베딩 모델 | `BM-K/KoSimCSE-roberta-multitask` |
-| 임베딩 차원 | 768 |
-| VLM / LLM | OpenAI 호환 스트리밍 엔드포인트에 연결된 `qwen3-vl:8b-instruct` |
+| `context_relation` | 이전 대화의 연속 질문인지 새 주제인지 구분 |
+| `retrieval_required` | 외부 의료 지식 검색 필요 여부 |
+| `sources` | `qa`, `paper` 또는 두 저장소 선택 |
+| `body_part` | 사용자 판독 기록 중 관련 부위만 선택 |
+| `reasoning_level` | 질문 복잡도 표현 |
+| `route` | direct / Q&A / paper / hybrid 실행 경로 결정 |
 
-## 데이터베이스 구성
+검색이 필요한 경우에만 임베딩과 pgvector 조회를 수행하고, 특정 신체 부위가 식별되면 해당 사용자의 저장된 판독 결과를 함께 문맥에 추가합니다.
 
-MedicalAI는 PostgreSQL과 `pgvector` 확장을 사용합니다.
+---
 
-| 테이블 | 목적 |
-| --- | --- |
-| `member` | 로그인 계정 정보 |
-| `member_profile` | 사용자 프로필 |
-| `mediinfo` | 사용자별 영상 파일, modality, 촬영 부위, 분석 보고서 |
-| `medical_qa_knowledge_staging` | 날짜별 Q&A 수집·임베딩 결과 |
-| `medical_paper_chunks_staging` | 날짜별 논문 청크·임베딩 결과 |
-| `prod_version_info` | production 지식 버전과 활성 상태 |
-| `medical_qa_knowledge_prod` | 검색에 사용되는 Q&A 지식 |
-| `medical_paper_chunks_prod` | 검색에 사용되는 논문 지식 |
+## RAG 데이터 아키텍처
 
-ERD 원본은 [`database/medicalAI.vuerd`](database/medicalAI.vuerd)에서 확인할 수 있습니다. 현재 저장소에는 DB를 자동 생성하는 SQL migration이 포함되어 있지 않으므로, 실행 전 ERD와 서비스 쿼리를 기준으로 스키마를 준비해야 합니다. 두 임베딩 컬럼은 모델 출력과 동일한 `vector(768)` 타입이어야 합니다.
+```mermaid
+flowchart LR
+    MQ["MedQuAD"] --> Clean["Q&A 결합"]
+    MP["Medical Papers"] --> Chunk["Abstract 1,000자 청킹"]
+    Clean --> Embed["KoSimCSE Embedding"]
+    Chunk --> Embed
+    Embed --> Stage[("Staging<br/>날짜별 버전")]
+    Stage --> FIFO["최근 3개 버전 유지"]
+    FIFO --> Select["관리자 버전 선택"]
+    Select --> Prod[("Production")]
+    Prod --> Active["active = true"]
+    Active --> Search["서비스 검색"]
+```
+
+학습·수집 데이터의 변경과 실제 검색 트래픽을 분리하기 위해 staging과 production을 나눴습니다.
+
+- Hugging Face 원천 데이터는 날짜를 버전 키로 staging 테이블에 저장합니다.
+- staging에는 최근 3개 버전만 유지합니다.
+- 관리 화면에서 선택한 버전만 production으로 승격합니다.
+- 검색 쿼리는 `prod_version_info.active = true`인 버전만 참조합니다.
+
+### 주요 테이블
+
+| 영역 | 테이블 | 역할 |
+| --- | --- | --- |
+| Account | `member`, `member_profile` | 로그인 계정과 사용자 프로필 |
+| Medical Record | `mediinfo` | 사용자별 파일명, modality, 부위, 최종 보고서 |
+| RAG Staging | `medical_qa_knowledge_staging`, `medical_paper_chunks_staging` | 날짜별 수집·임베딩 결과 |
+| Version Control | `prod_version_info` | production 버전과 활성 상태 |
+| RAG Production | `medical_qa_knowledge_prod`, `medical_paper_chunks_prod` | 온라인 검색 대상 |
+
+ERD 원본은 [`database/medicalAI.vuerd`](database/medicalAI.vuerd)에서 확인할 수 있습니다.
+
+---
+
+## 기술 스택
+
+| Category | Technology | 사용 지점 |
+| --- | --- | --- |
+| UI | Streamlit, Pandas | 멀티페이지 UI, 진행 상태, 분석 결과 표, 채팅 |
+| API | FastAPI, Uvicorn, Requests | 로컬 비전 추론 서버와 AI API 통신 |
+| Medical Imaging | pydicom, NumPy, Pillow | DICOM 로드, pixel normalization, PNG 변환 |
+| Vision AI | BiomedCLIP, Grounding DINO, MedSAM | 분류, 탐지, 분할 |
+| Generative AI | MedGemma, OpenAI-compatible streaming API | 라우팅, VLM 판독, 검색 질의 재작성, 최종 검증 |
+| Embedding | `BM-K/KoSimCSE-roberta-multitask` | 768차원 한국어 문장 임베딩 |
+| Data | PostgreSQL, pgvector, psycopg pool | 사용자 결과, RAG 벡터 검색, 버전 관리 |
+| Data Source | Hugging Face Datasets | MedQuAD, Medical Papers 수집 |
+| Auth | PyJWT, Cookie Manager | 1시간 JWT 로그인 세션 |
+
+---
 
 ## 프로젝트 구조
 
 ```text
 MedicalAI/
-├── home.py                         # Streamlit 진입점 및 페이지 라우팅
-├── config.py                       # AI 엔드포인트, 모델, 추론 설정
-├── requirements.txt                # Python 의존성
+├── home.py                          # Streamlit 진입점 및 인증 기반 라우팅
+├── config.py                        # 모델·API·RAG 설정
 ├── database/
-│   └── medicalAI.vuerd             # 데이터베이스 ERD
+│   └── medicalAI.vuerd              # PostgreSQL ERD
 ├── models/
-│   ├── ai_payload.py               # AI API 요청 모델
-│   ├── chatDto.py                  # 채팅 DTO
-│   ├── mediinfo.py                 # 의료 분석 및 RAG 데이터 모델
-│   └── member.py                   # 사용자·세션 모델
+│   ├── ai_payload.py                # AI 요청 DTO
+│   ├── mediinfo.py                  # 분석 결과·RAG 버전 DTO
+│   ├── member.py                    # 사용자·세션 DTO
+│   └── chatDto.py                   # 채팅 DTO
 ├── modules/
-│   ├── ai_processor.py             # VLM → RAG → LLM 추론 파이프라인
-│   ├── db_repository.py            # PostgreSQL 연결 및 공통 쿼리
-│   ├── dicomdir_processor.py       # DICOMDIR/픽셀 처리
-│   └── sentence_transformer.py     # 임베딩 생성
+│   ├── dicomdir_processor.py        # DICOM ZIP 탐색 및 시리즈 그룹화
+│   ├── image_analysis_pipeline.py   # Classification → Detection → Segmentation
+│   ├── local_vision_api.py          # FastAPI 기반 GPU 비전 추론 서버
+│   ├── ai_processor.py              # Vision/VLM/LLM API gateway
+│   ├── sentence_transformer.py      # KoSimCSE 임베딩
+│   └── db_repository.py             # DB connection pool 및 트랜잭션
 ├── services/
-│   ├── chat_service.py             # 의료 데이터 조회, 대화 요약 및 LLM 채팅
-│   ├── medical_service.py          # 분석 저장 및 RAG 버전 관리
-│   ├── member_service.py           # 로그인 및 JWT 처리
-│   └── rag_service.py              # pgvector 유사도 검색
+│   ├── medical_service.py           # MRI 분석·검증·저장 오케스트레이션
+│   ├── rag_service.py               # pgvector 유사도 검색
+│   ├── chat_service.py              # Router 기반 조건부 RAG 채팅
+│   └── member_service.py            # JWT 로그인
 ├── view/
-│   ├── login.py                    # 로그인
-│   ├── lobby.py                    # RAG 동기화 및 버전 관리
-│   ├── MRI_Parsing.py              # DICOM 업로드와 판독
-│   └── chat.py                     # 의료 채팅 UI 및 스트리밍 응답 표시
-└── practice/                       # 기능 검증용 실험 스크립트
+│   ├── login.py
+│   ├── lobby.py                     # RAG 동기화·버전 승격
+│   ├── DICOM_Parsing.py             # 파일 분석
+│   └── chat.py                      # 스트리밍 채팅
+└── practice/                        # 모델·UI 검증용 실험 코드
 ```
 
-## 시작하기
+---
+
+## 실행 방법
 
 ### 사전 요구 사항
 
 - Python 3.10 이상
-- PostgreSQL
-- PostgreSQL `vector` 확장(pgvector)
-- VLM/LLM을 제공하는 OpenAI 호환 스트리밍 API 엔드포인트
-- Hugging Face 모델 및 데이터셋을 내려받을 수 있는 네트워크 환경
+- PostgreSQL + [`pgvector`](https://github.com/pgvector/pgvector)
+- CUDA 환경 권장
+- VLM/LLM을 제공하는 OpenAI-compatible API
+- Hugging Face 모델과 데이터셋을 내려받을 수 있는 네트워크
 
-GPU는 필수는 아니지만 임베딩 생성량이 많아질수록 CPU 환경에서는 초기 RAG 동기화에 상당한 시간이 걸릴 수 있습니다.
-
-### 1. 저장소 복제 및 가상환경 생성
+### 1. 설치
 
 ```bash
-git clone <repository-url>
-cd MedicalAI
+git clone https://github.com/nataehoon/AIProject.git
+cd AIProject
 
 python -m venv .venv
 ```
@@ -280,135 +357,96 @@ Windows PowerShell:
 
 ```powershell
 .venv\Scripts\Activate.ps1
-```
-
-macOS / Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-### 2. 의존성 설치
-
-```bash
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 3. PostgreSQL 및 pgvector 준비
+### 2. 환경 변수
 
-대상 데이터베이스에서 pgvector 확장을 활성화합니다.
+루트에 `.env`를 생성합니다.
+
+```dotenv
+CONNECTION_STRING=postgresql://<user>:<password>@<host>:<port>/<database>
+JWT_SECRET_KEY=<long-random-secret>
+
+# Optional
+VISION_API_BASE_URL=http://127.0.0.1:8000
+VISION_DEVICE=cuda:0
+```
+
+VLM/LLM API 주소와 모델 설정은 현재 `config.py`에서 관리합니다. 실제 배포 시에는 엔드포인트도 환경 변수 또는 secret manager로 분리해야 합니다.
+
+### 3. 데이터베이스
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-이후 [`database/medicalAI.vuerd`](database/medicalAI.vuerd)의 ERD를 참고해 필요한 테이블과 관계를 생성합니다. 현재 자동 migration은 제공되지 않습니다.
+현재 자동 migration은 포함되어 있지 않습니다. [`database/medicalAI.vuerd`](database/medicalAI.vuerd)와 서비스 쿼리를 기준으로 스키마를 준비하고 임베딩 컬럼은 `vector(768)`로 구성해야 합니다.
 
-### 4. 환경 변수 설정
+### 4. 서버 실행
 
-프로젝트 루트에 `.env` 파일을 만들고 다음 값을 설정합니다.
+터미널 1 — Vision API:
 
-```dotenv
-CONNECTION_STRING=postgresql://<user>:<password>@<host>:<port>/<database>
-JWT_SECRET_KEY=<long-random-secret>
+```bash
+uvicorn modules.local_vision_api:app --host 127.0.0.1 --port 8000
 ```
 
-| 변수 | 설명 |
-| --- | --- |
-| `CONNECTION_STRING` | psycopg connection pool에서 사용할 PostgreSQL 접속 문자열 |
-| `JWT_SECRET_KEY` | 로그인 토큰 서명에 사용하는 비밀 키 |
-
-VLM/LLM API URL과 모델명, 컨텍스트 크기, 생성 토큰 수, temperature는 현재 `config.py`에서 설정합니다. 배포 환경에서는 API URL도 환경 변수로 분리하고, 비밀 값이나 내부 주소를 저장소에 커밋하지 않는 것을 권장합니다.
-
-### 5. 애플리케이션 실행
+터미널 2 — Streamlit:
 
 ```bash
 streamlit run home.py
 ```
 
-브라우저에서 Streamlit이 안내하는 로컬 주소로 접속합니다.
+### 5. 사용 순서
 
-### 6. 기본 사용 순서
-
-1. PostgreSQL에 테스트 사용자와 프로필을 준비합니다.
-2. 로그인합니다.
-3. 로비에서 Hugging Face 데이터를 동기화합니다.
-4. 수집된 날짜 버전을 선택해 production 활성 버전으로 승격합니다.
-5. 파일 분석 화면에서 `DICOMDIR`가 포함된 ZIP 파일을 업로드합니다.
-6. VLM 분석, RAG 검색, LLM 검증이 완료되면 결과가 사용자 계정에 저장됩니다.
-7. 채팅 화면에서 저장된 분석 결과를 바탕으로 후속 의료 질문을 입력합니다.
-
-## 설정
-
-주요 추론 설정은 `config.py`에 정의되어 있습니다.
-
-| 설정 | 설명 |
-| --- | --- |
-| `OLLAMA_VLM_API_URL` | VLM 요청 엔드포인트 |
-| `OLLAMA_LLM_API_URL` | LLM 요청 엔드포인트 |
-| `VLM_MODEL`, `LLM_MODEL` | 호출할 모델 이름 |
-| `VLM_NUM_PREDICT`, `LLM_NUM_PREDICT` | 최대 생성 토큰 관련 옵션 |
-| `VLM_NUM_CTX`, `LLM_NUM_CTX` | 모델 컨텍스트 크기 |
-| `VLM_THINK`, `LLM_THINK` | 서버가 지원하는 reasoning 옵션 |
-| `DEFAULT_TEMPERATURE` | 생성 temperature |
-| `DEFAULT_EMBEDDING_MODEL` | RAG 임베딩 모델 |
-
-AI 서버는 Server-Sent Events 형식의 스트리밍 응답을 반환해야 하며, 각 이벤트는 `data:` 접두사와 OpenAI 스타일 `choices[].delta.content` 구조를 사용해야 합니다. 스트림 종료는 `data: [DONE]`으로 처리합니다.
-
-## 현재 구현 상태
-
-| 영역 | 상태 | 비고 |
-| --- | --- | --- |
-| 로그인 및 JWT 세션 | 구현 | 인증 구조의 보안 강화 필요 |
-| DICOMDIR ZIP 파싱 | 구현 | 현재 CR/MR 중심 |
-| VLM 판독 초안 | 구현 | 외부 AI 엔드포인트 필요 |
-| pgvector RAG 검색 | 구현 | 활성 production 버전 필요 |
-| LLM 최종 검증 | 구현 | 스트리밍 API 필요 |
-| 분석 결과 저장 | 구현 | 사용자·파일명 기준 중복 확인 |
-| RAG 데이터 동기화 | 구현 | 대용량 적재 최적화 필요 |
-| RAG 버전 관리 | 구현 | staging 최근 3개 버전 유지 |
-| 의료 채팅 | 구현 중 | 사용자별 분석 결과 연동, 대화 요약, 응답 스트리밍 |
-
-## 알려진 제약과 개선 과제
-
-- DICOM 처리 로직은 현재 `CR`, `MR` modality를 중심으로 작성되어 있으며 다른 modality에 대한 일반화가 필요합니다.
-- ZIP 파일 구조, 누락된 DICOM 태그, 압축 전송 구문 및 픽셀 디코더 호환성에 대한 예외 처리를 강화해야 합니다.
-- 대표 슬라이스는 규칙 기반 비율 샘플링으로 선택되며 병변 중심 선택을 보장하지 않습니다.
-- RAG 검색은 현재 Q&A와 논문에서 각각 Top-1만 사용합니다. Top-k, 재순위화, metadata filter, 유사도 임계값 도입이 필요합니다.
-- 임베딩 모델을 요청마다 로드하므로 캐싱 또는 장기 실행 모델 서버로 분리할 필요가 있습니다.
-- RAG 적재가 개별 INSERT 중심이므로 batch insert 또는 `COPY` 기반 최적화가 필요합니다.
-- AI API 엔드포인트가 코드 설정에 포함되어 있어 환경 변수 기반 설정으로 이전해야 합니다.
-- 로그인 비밀번호 비교가 평문 방식이므로 Argon2 또는 bcrypt 기반 단방향 해시로 변경해야 합니다.
-- 업로드 파일 크기 제한, 악성 ZIP 방어, DICOM 비식별화, 감사 로그 및 접근 제어가 필요합니다.
-- 의료 채팅의 전체 기록과 요약은 현재 Streamlit 세션에만 보관되며 서버 재시작, 로그아웃 또는 세션 종료 후 복원되지 않습니다.
-- 의료 채팅은 여러 분석 결과의 촬영 부위를 함께 표시하지만, 분석 본문은 현재 조회 결과의 첫 번째 레코드를 문맥으로 사용합니다. 질문별 검사 선택과 관련 기록 검색이 필요합니다.
-- 채팅 중 DB 또는 AI API 호출 실패 시 사용자 안내와 세션 상태 복구를 위한 예외 처리를 강화해야 합니다.
-
-## 보안 및 의료 데이터 주의사항
-
-이 프로젝트는 환자 식별 정보가 포함될 수 있는 DICOM 데이터를 처리합니다. 실제 데이터를 사용하기 전에 반드시 다음 사항을 검토해야 합니다.
-
-- 개발·시연에는 비식별화된 데이터만 사용합니다.
-- `.env`, 데이터베이스 접속 정보, JWT 키, AI API 주소를 Git에 커밋하지 않습니다.
-- 외부 AI 서버로 영상을 전송하기 전 환자 동의, 기관 정책, 적용 법규와 데이터 처리 계약을 확인합니다.
-- 전송 및 저장 구간 암호화, 최소 권한, 접근 로그, 보존 기간과 안전한 삭제 정책을 적용합니다.
-- 모델 출력은 환각, 누락, 잘못된 해부학적 판단을 포함할 수 있으므로 자격을 갖춘 의료진이 검토해야 합니다.
-- 임상 배포 전 성능 검증, 편향 평가, 위험 관리, 규제 및 의료기기 해당 여부 검토가 필요합니다.
-
-## 로드맵
-
-- [ ] DB migration 및 초기 관리자/테스트 데이터 스크립트 제공
-- [ ] 비밀번호 해시, 권한 분리, 로그아웃 및 토큰 폐기 구현
-- [ ] AI 및 데이터셋 설정의 완전한 환경 변수화
-- [ ] DICOM 비식별화와 업로드 보안 검증 추가
-- [ ] modality별 처리 전략 및 슬라이스 선택 알고리즘 개선
-- [ ] RAG Top-k, metadata filter, reranker 및 출처 표시 도입
-- [ ] 임베딩 모델 캐싱과 대량 DB 적재 최적화
-- [ ] 의료 채팅 기록 영구 저장, 검사 선택 및 관련 분석 결과 검색 추가
-- [ ] 단위·통합·E2E 테스트와 CI 파이프라인 구축
-- [ ] 모델 품질 평가 지표와 임상 검토 워크플로 추가
+1. 테스트 사용자와 프로필을 DB에 준비하고 로그인합니다.
+2. 대시보드에서 의료 Q&A와 논문 데이터를 동기화합니다.
+3. staging 버전 하나를 production 활성 버전으로 승격합니다.
+4. 파일 분석 화면에서 DICOM ZIP을 업로드합니다.
+5. Vision AI, VLM, RAG, LLM 검증 결과가 `mediinfo`에 저장됩니다.
+6. 채팅 화면에서 저장된 판독 결과를 바탕으로 후속 질문을 입력합니다.
 
 ---
 
-**MedicalAI는 의료진의 판단을 보조하기 위한 연구용 소프트웨어이며, 진단·치료를 제공하는 의료기기가 아닙니다.**
+## 구현 상태와 기술적 한계
+
+이 저장소는 완성된 의료기기가 아니라 아키텍처와 모델 연결 가능성을 검증하는 프로토타입입니다.
+
+| 영역 | 현재 상태 | 다음 개선 |
+| --- | --- | --- |
+| DICOM 분석 | `PixelData`가 있는 MR 중심 | DICOMDIR 경로 통합, CR/CT 등 modality 확장 |
+| Vision Cascade | 분류→탐지→분할 연결 | 질환·부위별 label taxonomy와 정량 평가 |
+| GPU 관리 | 단일 모델 순차 적재 | warm pool 또는 독립 model worker 성능 비교 |
+| RAG | source별 Top-3, similarity 0.75 | metadata filter, reranker, 출처 표시 |
+| 데이터 버전 | staging 최근 3개 + active production | migration, idempotent promotion, rollback |
+| 의료 채팅 | Router와 사용자 판독문·RAG 연동 | 대화 영속화, 검사 선택, 요약 로직 보강 |
+| 인증 | JWT + 쿠키 | 비밀번호 해시, 권한 분리, 토큰 폐기 |
+| 품질 보증 | 수동 기능 검증 | unit/integration/E2E test와 모델 평가 지표 |
+
+### 프로덕션 전 필수 보완
+
+- DICOM 비식별화, 악성 ZIP 방어, 업로드 크기 제한
+- 비밀번호의 Argon2/bcrypt 단방향 해시
+- AI·DB endpoint의 환경 변수화와 비밀 정보 관리
+- 전송·저장 암호화, 최소 권한, 감사 로그
+- 모델별 민감도·특이도·IoU 및 최종 보고서 품질 평가
+- 의료진 검토가 포함된 human-in-the-loop workflow
+
+---
+
+## 이 프로젝트에서 보여주는 것
+
+- 생성형 AI 하나에 의존하지 않고 **분류·탐지·분할·생성·검색을 책임별로 조합한 설계**
+- 제한된 GPU 자원에서 여러 의료 비전 모델을 운영하기 위한 **명시적 모델 수명주기 관리**
+- 데이터 수집과 온라인 검색을 분리한 **RAG staging / production 버전 전략**
+- 질문 특성에 따라 검색 비용과 문맥을 조절하는 **LLM Router 기반 조건부 RAG**
+- UI, 서비스, AI gateway, 추론 서버, 데이터 계층을 나눈 **확장 가능한 모듈 구조**
+
+---
+
+## 의료 데이터 주의사항
+
+> **본 프로젝트는 연구·학습 목적의 소프트웨어이며 의료진의 진단, 치료 또는 임상 의사결정을 대체하지 않습니다.**
+
+환자 식별 정보가 포함될 수 있는 DICOM은 반드시 비식별화된 데이터만 사용해야 합니다. 외부 AI 서버로 영상을 전달하기 전에는 환자 동의, 기관 정책, 적용 법규와 데이터 처리 계약을 확인해야 하며, 모든 모델 결과는 자격을 갖춘 의료진의 검토가 필요합니다.

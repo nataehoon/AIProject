@@ -92,7 +92,97 @@ def run_vlm_generator(chatMessage: List[Dict[str, Any]], response_format: Dict[s
             except Exception as e:
                 print(f"[스트림 파싱 예외 발생]: {e}")
 
-def classification_api(image_info: list[dict[str, Any]]):
+# def _build_openai_vlm_input(
+#     chat_messages: List[Dict[str, Any]],
+# ) -> List[Dict[str, Any]]:
+#     openai_input: List[Dict[str, Any]] = []
+#     for message in chat_messages:
+#         content: List[Dict[str, Any]] = []
+#         message_text = message.get("content")
+#         if message_text:
+#             content.append({"type": "input_text", "text": str(message_text)})
+
+#         for image in message.get("images") or []:
+#             image_url = str(image)
+#             if not image_url.startswith(("data:", "http://", "https://")):
+#                 image_url = f"data:image/png;base64,{image_url}"
+#             content.append({
+#                 "type": "input_image",
+#                 "image_url": image_url,
+#                 "detail": "high",
+#             })
+
+#         openai_input.append({
+#             "role": message.get("role", "user"),
+#             "content": content,
+#         })
+
+#     return openai_input
+
+
+# def run_openai_vlm_generator(
+#     chat_messages: List[Dict[str, Any]],
+#     response_format: Dict[str, Any] | None = None,
+# ):
+#     api_key = config.OPENAI_API_KEY.strip()
+#     if not api_key:
+#         raise RuntimeError("OPENAI_API_KEY is empty. Set it in config.py.")
+
+#     payload: Dict[str, Any] = {
+#         "model": config.OPENAI_VLM_MODEL,
+#         "input": _build_openai_vlm_input(chat_messages),
+#         "reasoning": {"effort": "none"},
+#         "max_output_tokens": config.OPENAI_VLM_MAX_OUTPUT_TOKENS,
+#         "stream": True,
+#     }
+#     if response_format is not None:
+#         payload["text"] = {"format": response_format}
+
+#     with requests.post(
+#         config.OPENAI_VLM_API_URL,
+#         headers={
+#             "Authorization": f"Bearer {api_key}",
+#             "Content-Type": "application/json",
+#             "Accept": "text/event-stream",
+#         },
+#         json=payload,
+#         stream=True,
+#         timeout=600,
+#     ) as response:
+#         try:
+#             response.raise_for_status()
+#         except requests.HTTPError as exc:
+#             raise RuntimeError(
+#                 f"OpenAI VLM request failed ({response.status_code}): "
+#                 f"{response.text[:1000]}"
+#             ) from exc
+
+#         for line in response.iter_lines(decode_unicode=True):
+#             if isinstance(line, bytes):
+#                 line = line.decode("utf-8")
+#             if not line or not line.startswith("data:"):
+#                 continue
+
+#             event_data = line[5:].strip()
+#             print(f"event_data: {event_data}")
+#             if event_data == "[DONE]":
+#                 break
+
+#             event = json.loads(event_data)
+#             event_type = event.get("type")
+#             if event_type == "response.output_text.delta":
+#                 delta = event.get("delta", "")
+#                 if delta:
+#                     yield delta
+#             elif event_type == "response.failed":
+#                 error = event.get("response", {}).get("error")
+#                 raise RuntimeError(f"OpenAI VLM response failed: {error}")
+#             elif event_type == "error":
+#                 raise RuntimeError(
+#                     f"OpenAI VLM streaming error: {event.get('message', event)}"
+#                 )
+
+def classification_colab_api(image_info: list[dict[str, Any]]):
     files = []
     for metadata in image_info:
         
@@ -106,7 +196,7 @@ def classification_api(image_info: list[dict[str, Any]]):
     
     return response.json()
 
-def detection_api(detection_info: list[dict[str, Any]]):
+def detection_colab_api(detection_info: list[dict[str, Any]]):
     files = []
     for metadata in detection_info:
         image = metadata.get("image_buffer")
@@ -120,7 +210,7 @@ def detection_api(detection_info: list[dict[str, Any]]):
 
     return response.json()
 
-def segmentation_api(segmentation_info: list[dict[str, Any]]):
+def segmentation_colab_api(segmentation_info: list[dict[str, Any]]):
     files = []
     for metadata in segmentation_info:
         image = metadata.get("image_buffer")
@@ -132,3 +222,4 @@ def segmentation_api(segmentation_info: list[dict[str, Any]]):
     response.raise_for_status()
 
     return response.json()
+

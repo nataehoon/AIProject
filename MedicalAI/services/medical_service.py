@@ -5,7 +5,7 @@ from modules.sentence_transformer import encode, list_encode
 from datasets import load_dataset
 from config import QA_DATASET_MODEL, PAPER_DATASET_MODEL
 from modules.dicomdir_processor import process_dicom_zip, dicom_analyze_process
-from modules.ai_processor import run_vlm_generator, run_llm_generator
+from modules.ai_processor import run_openai_vlm_generator, run_vlm_generator, run_llm_generator
 from services.rag_service import RAGService
 from typing import Any
 import matplotlib.pyplot as plt
@@ -80,6 +80,7 @@ def _vlm_analyze(image_data_info: list[dict[str, Any]]):
 
     chatMessage = [{"role": "user", "content": vlm_prompt, "images": image_batches}]
     vlm_response = run_vlm_generator(chatMessage)
+    # vlm_response = run_openai_vlm_generator(chatMessage)
 
     result_text = ""
     for chunk in vlm_response:

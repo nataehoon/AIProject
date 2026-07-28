@@ -5,7 +5,7 @@ import base64
 from pydicom.dataset import Dataset
 from PIL import Image
 from typing import Any
-from modules.ai_processor import classification_api, detection_api, segmentation_api
+from modules.ai_processor import classification_colab_api, detection_colab_api, segmentation_colab_api
 
 def _image_buffer_to_base64(image_buffer: io.BytesIO):
     image_buffer.seek(0)
@@ -50,7 +50,7 @@ def MRI_classification(series_map: dict[str, list[Dataset]]):
 
     metadata_list = copy.deepcopy(image_info)
 
-    classification_result = classification_api(image_info)
+    classification_result = classification_colab_api(image_info)
     classification_result = [x for x in classification_result if x["classification"]]
 
     image_data_info = []
@@ -105,7 +105,7 @@ def MRI_detection(image_data_info: list[dict[str, Any]]):
             "image_buffer": series.get("image").get("data")
         })
 
-    detection_result = detection_api(detect_info)
+    detection_result = detection_colab_api(detect_info)
     # print(f"detection_result: {detection_result}")
 
     for detection_item in detection_result:
@@ -132,7 +132,7 @@ def MRI_segmentation(image_data_info: list[dict[str, Any]]):
             })
 
     # print(f"segmentation: {segmentation_item}")
-    segmentation_result = segmentation_api(segmentation_item)
+    segmentation_result = segmentation_colab_api(segmentation_item)
 
     for segitem in segmentation_result:
         metadata = next((meta for meta in image_data_info if meta.get("description") == segitem.get("description") and str(meta.get("slice_number")) == str(segitem.get("slice_number"))), None)

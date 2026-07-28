@@ -1,5 +1,4 @@
 import os
-
 VLM_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/transformers/chat/completions"
 VLM_NUM_PREDICT = 8192
 VLM_NUM_CTX = 32768
@@ -29,6 +28,16 @@ PAPER_DATASET_MODEL = "ahmedabdelwahed/Medical_papers_title_and_abstract_NLP_dat
 
 RAG_SIMILARITY = "0.75"
 
-CLASSIFICATION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/classification"
-DETECTION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/detection"
-SEGMENTATION_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/segmentation"
+VISION_API_BASE_URL = os.getenv("VISION_API_BASE_URL", "http://127.0.0.1:8000")
+CLASSIFICATION_API_URL = os.getenv(
+    "CLASSIFICATION_API_URL",
+    f"{VISION_API_BASE_URL}/v1/classification",
+)
+DETECTION_API_URL = os.getenv(
+    "DETECTION_API_URL",
+    f"{VISION_API_BASE_URL}/v1/detection",
+)
+SEGMENTATION_API_URL = os.getenv(
+    "SEGMENTATION_API_URL",
+    f"{VISION_API_BASE_URL}/v1/segmentation",
+)
