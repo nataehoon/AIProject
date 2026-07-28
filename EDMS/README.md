@@ -1,7 +1,4 @@
-<div align="center">
-  <img src="wwwroot/images/InsightDocs_Logo.png" alt="InsightDocs logo" height="96" />
-
-  # InsightDocs
+  # EDMS
 
   **로컬 LLM 기반 지능형 문서 관리 및 RAG 질의응답 시스템**
 
@@ -13,7 +10,7 @@
 
 ## 프로젝트 소개
 
-InsightDocs는 사내 문서처럼 외부 AI 서비스로 전송하기 어려운 자료를 **로컬 AI 환경에서 수집·검색·질의응답**할 수 있도록 만든 EDMS(Electronic Document Management System)입니다.
+EDMS는 사내 문서처럼 외부 AI 서비스로 전송하기 어려운 자료를 **로컬 AI 환경에서 수집·검색·질의응답**할 수 있도록 만든 EDMS(Electronic Document Management System)입니다.
 
 단순 파일 보관을 넘어 다음 문제를 하나의 파이프라인으로 해결합니다.
 
@@ -584,6 +581,6 @@ dotnet run
 ---
 
 <div align="center">
-  <strong>InsightDocs</strong><br/>
+  <strong>EDMS</strong><br/>
   문서를 저장하는 시스템에서, 문서의 내용을 이해하고 근거를 찾아주는 시스템으로.
 </div>
