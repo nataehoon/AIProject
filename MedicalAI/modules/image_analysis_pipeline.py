@@ -5,7 +5,7 @@ import base64
 from pydicom.dataset import Dataset
 from PIL import Image
 from typing import Any
-from modules.ai_processor import classification_colab_api, detection_colab_api, segmentation_colab_api
+from modules.ai_processor import classification_api, detection_api, segmentation_api
 
 def _image_buffer_to_base64(image_buffer: io.BytesIO):
     image_buffer.seek(0)
@@ -53,7 +53,7 @@ def MRI_classification(series_map: dict[str, list[Dataset]]):
 
     metadata_list = copy.deepcopy(image_info)
 
-    classification_result = classification_colab_api(image_info)
+    classification_result = classification_api(image_info)
     classification_result = [x for x in classification_result if x["classification"]]
 
     image_data_info = []
@@ -110,7 +110,7 @@ def MRI_detection(image_data_info: list[dict[str, Any]]):
             "image_buffer": series.get("image").get("data")
         })
 
-    detection_result = detection_colab_api(detect_info)
+    detection_result = detection_api(detect_info)
     # print(f"detection_result: {detection_result}")
 
     for detection_item in detection_result:
@@ -123,6 +123,64 @@ def MRI_detection(image_data_info: list[dict[str, Any]]):
             })
 
     return image_data_info
+
+def _summarize_segmentation_mask(mask_base64: str):
+    mask_bytes = base64.b64decode(mask_base64)
+
+    mask_image = Image.open(io.BytesIO(mask_bytes)).convert("L")
+
+    mask = np.asarray(mask_image) > 127
+    height, width = mask.shape
+
+    ys, xs = np.where(mask)
+
+    if len(xs) == 0:
+        return {
+            "mask_empty": True,
+            "mask_area_pixels": 0,
+            "mask_area_ratio": 0.0,
+            "mask_bbox_xyxy_normalized": None,
+            "mask_centroid_xy_normalized": None,
+        }
+
+    x1 = int(xs.min())
+    y1 = int(ys.min())
+    x2 = int(xs.max()) + 1
+    y2 = int(ys.max()) + 1
+
+    return {
+        "mask_empty": False,
+        "mask_area_pixels": int(mask.sum()),
+        "mask_area_ratio": float(mask.mean()),
+        "mask_bbox_xyxy_normalized": [
+            x1 / width,
+            y1 / height,
+            x2 / width,
+            y2 / height,
+        ],
+        "mask_centroid_xy_normalized": [
+            float(xs.mean() / width),
+            float(ys.mean() / height),
+        ],
+    }
+
+def _build_vlm_segmentation_metadata(segmentation_result: list[dict]):
+    vlm_metadata = []
+
+    for result in segmentation_result:
+        mask_stats = _summarize_segmentation_mask(result["mask"])
+
+        raw_bbox = result.get("bbox_xyxy") or []
+        detector_bbox = raw_bbox[0] if raw_bbox else None
+
+        vlm_metadata.append({
+            "description": result.get("description"),
+            "slice_number": result.get("slice_number"),
+            "label": result.get("label"),
+            "bbox_xyxy_px": detector_bbox,
+            "iou_score": result.get("iou_score"),
+            **mask_stats
+        })
 
 def MRI_segmentation(image_data_info: list[dict[str, Any]]):
     segmentation_item = []
@@ -137,7 +195,7 @@ def MRI_segmentation(image_data_info: list[dict[str, Any]]):
             })
 
     # print(f"segmentation: {segmentation_item}")
-    segmentation_result = segmentation_colab_api(segmentation_item)
+    segmentation_result = segmentation_api(segmentation_item)
 
     for segitem in segmentation_result:
         metadata = next((meta for meta in image_data_info if meta.get("description") == segitem.get("description") and str(meta.get("slice_number")) == str(segitem.get("slice_number"))), None)
@@ -145,12 +203,11 @@ def MRI_segmentation(image_data_info: list[dict[str, Any]]):
             "label": segitem.get("label"),
             "bbox_xyxy": segitem.get("bbox_xyxy"),
             "iou_score": segitem.get("iou_score"),
-            "mask_format": segitem.get("mask_format"),
-            "mask": segitem.get("mask")
+            "mask": _summarize_segmentation_mask(segitem.get("mask"))
         })
 
     for image_data in image_data_info:
         image = image_data.get("image").get("data")
         image_data["image"]["data"] = _image_buffer_to_base64(image)
-
+    
     return image_data_info

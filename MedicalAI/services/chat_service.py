@@ -2,7 +2,6 @@ from modules.db_repository import execute_select_query, execute_non_query, execu
 from typing import List, Dict
 import modules.ai_processor as ai_processor
 import json
-from modules.sentence_transformer import encode
 from services.rag_service import RAGService
 
 def _pre_data_collection(body_part: List[str], user_id: str):
@@ -102,7 +101,9 @@ def _get_rag_data(recent_chatMessage: List[Dict[str, str]], summary_chatMessage:
     for chunk in rag_response:
         rag_text += chunk
 
-    v_data = encode(rag_text)
+    text_list = []
+    text_list.append(rag_text)
+    v_data = ai_processor.embedding_api(text_list)[0]
 
     rag_data = RAGService.get_rag_data(v_data, sources)
 

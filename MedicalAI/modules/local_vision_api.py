@@ -14,6 +14,8 @@ import open_clip
 import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel
+from sentence_transformers import SentenceTransformer
 from transformers import (
     AutoModelForMaskGeneration,
     AutoModelForZeroShotObjectDetection,
@@ -26,6 +28,15 @@ CLASSIFICATION_MODEL_ID = (
 )
 DETECTION_MODEL_ID = "IDEA-Research/grounding-dino-tiny"
 SEGMENTATION_MODEL_ID = "wanglab/medsam-vit-base"
+EMBEDDING_MODEL_ID = os.getenv(
+    "EMBEDDING_MODEL_ID",
+    "BM-K/KoSimCSE-roberta-multitask",
+)
+EMBEDDING_DEVICE = os.getenv(
+    "EMBEDDING_DEVICE",
+    os.getenv("VISION_DEVICE", "cuda:0"),
+)
+EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
 
 CANDIDATE_TEXTS = [
     "Normal shoulder MRI",
@@ -37,6 +48,16 @@ CANDIDATE_TEXTS = [
     "Supraspinatus tear",
     "Inpraspinatus tear",
 ]
+
+
+class EmbeddingRequest(BaseModel):
+    texts: list[str]
+
+
+class EmbeddingResponse(BaseModel):
+    model: str
+    dimension: int
+    embeddings: list[list[float]]
 
 
 class VisionModelManager:
@@ -296,7 +317,46 @@ class VisionModelManager:
         print(f"Loaded {self.active_model} on {self.device}: {device_label}")
 
 
+class EmbeddingModelManager:
+    """Loads the embedding model for one request and then releases it."""
+
+    def __init__(self) -> None:
+        if EMBEDDING_DEVICE.startswith("cuda") and not torch.cuda.is_available():
+            raise RuntimeError(
+                "CUDA is unavailable. Check the NVIDIA driver and CUDA-enabled PyTorch."
+            )
+        self.device = torch.device(EMBEDDING_DEVICE)
+
+    def _clear_memory(self) -> None:
+        gc.collect()
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        model: SentenceTransformer | None = None
+        try:
+            model = SentenceTransformer(
+                EMBEDDING_MODEL_ID,
+                device=str(self.device),
+            )
+            embeddings = model.encode(
+                texts,
+                batch_size=EMBEDDING_BATCH_SIZE,
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+            )
+            return np.asarray(embeddings, dtype=np.float32)
+        finally:
+            if model is not None:
+                model.to("cpu")
+            del model
+            self._clear_memory()
+
+
 model_manager = VisionModelManager()
+embedding_model_manager = EmbeddingModelManager()
 model_lock = asyncio.Lock()
 
 app = FastAPI(
@@ -388,6 +448,29 @@ def health() -> dict[str, Any]:
         "torch": torch.__version__,
         "cuda": torch.version.cuda,
     }
+
+
+@app.post("/v1/embeddings", response_model=EmbeddingResponse)
+async def create_embeddings(payload: EmbeddingRequest) -> EmbeddingResponse:
+    if not payload.texts:
+        raise HTTPException(
+            status_code=400,
+            detail="texts must contain at least one string.",
+        )
+    if any(not text.strip() for text in payload.texts):
+        raise HTTPException(
+            status_code=400,
+            detail="texts must not contain empty strings.",
+        )
+
+    async with model_lock:
+        embeddings = embedding_model_manager.encode(payload.texts)
+
+    return EmbeddingResponse(
+        model=EMBEDDING_MODEL_ID,
+        dimension=int(embeddings.shape[1]),
+        embeddings=embeddings.tolist(),
+    )
 
 
 @app.post("/v1/classification")

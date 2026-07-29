@@ -41,3 +41,4 @@ SEGMENTATION_API_URL = os.getenv(
     "SEGMENTATION_API_URL",
     f"{VISION_API_BASE_URL}/v1/segmentation",
 )
+EMBEDDING_API_URL = os.getenv("EMBEDDING_API_URL", f"http://127.0.0.1:8000/v1/embeddings")

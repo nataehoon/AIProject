@@ -1,11 +1,10 @@
 from modules.db_repository import execute_select_query, execute_non_query, execute_transaction_query
 from models.mediinfo import Mediinfo, VersionInfo, QA_RawData, Paper_RawData
 from datetime import datetime
-from modules.sentence_transformer import encode, list_encode
 from datasets import load_dataset
 from config import QA_DATASET_MODEL, PAPER_DATASET_MODEL
 from modules.dicomdir_processor import process_dicom_zip, dicom_analyze_process
-from modules.ai_processor import run_openai_vlm_generator, run_vlm_generator, run_llm_generator
+from modules.ai_processor import run_vlm_generator, run_llm_generator, embedding_api
 from services.rag_service import RAGService
 from typing import Any
 import matplotlib.pyplot as plt
@@ -16,68 +15,43 @@ def _vlm_analyze(image_data_info: list[dict[str, Any]]):
     image_info_lines = []
     image_batches = []
     for data_info in image_data_info:
-        seg_info = data_info.get("segmentations")
-        for seg in seg_info:
-            image_batches.append(seg.get("mask"))
-            image_index = len(image_batches)
-            image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {seg.get("label", "")}, Segmentation Mask")
-            del seg["mask"]
+        # seg_info = data_info.get("segmentations")
+        # for seg in seg_info:
+        #     image_batches.append(seg.get("mask"))
+        #     image_index = len(image_batches)
+        #     image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {seg.get("label", "")}, Segmentation Mask")
 
         image_data = data_info.get("image").get("data")
         image_batches.append(image_data)
         image_index = len(image_batches)
-        image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {seg.get("label")}, Original MRI")
+        image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {data_info.get("classification").get("label")}, Original MRI")
 
         del data_info["image"]["data"]
         
     image_info = "\n".join(image_info_lines)
+    print(f"image_info: {image_info}")
 
     vlm_prompt = f"""
+                The image-only assessment below was produced without access to AI candidate labels.
 
-                You are an expert musculoskeletal radiologist.
-
-                Images are already attached.
-                The JSON metadata below corresponds to the attached images.
-
-                Do NOT explain your reasoning.
-                Do NOT describe your plan.
-                Do NOT ask for additional images.
-                Do NOT ask for additional information.
-
-                Immediately analyze the attached images.
-
-                Use the AI classification, detection and segmentation results only as supporting evidence.
-                Verify every finding against Images.
-
-                Output ONLY the final radiology report.
-
-                Attached image mapping:
+                Image-only assessment:
                 {image_info}
 
-                Analysis metadata:
+                Unverified AI candidate metadata:
                 {json.dumps(image_data_info, indent=2, ensure_ascii=False)}
 
-                Each segmentation mask belongs to the original image with the same
-                series description and slice number.
+                The AI metadata contains hypotheses, not confirmed diagnoses.
+                Do not affirm a candidate solely because it appears in the metadata.
+                Classify each candidate as supported, not supported, or indeterminate based
+                on the image-only assessment.
 
-                Treat classification, detection, and segmentation results as uncertain
-                supporting evidence. Verify them against the original images.
+                If there is disagreement, prefer the image-only assessment and mark the
+                candidate as unconfirmed.
 
-                Your response must contain only the final report.
-
-                Do not output:
-
-                - introductions
-                - acknowledgements
-                - explanations
-                - plans
-                - reasoning
-                - markdown
-                - bullet points
-
-                Output only the final report.
+                Produce a concise preliminary report with Findings, Impression, and Limitations.
                 """
-
+    print(f"vlm_prompt: {vlm_prompt}")
+    
     chatMessage = [{"role": "user", "content": vlm_prompt, "images": image_batches}]
     vlm_response = run_vlm_generator(chatMessage)
     # vlm_response = run_openai_vlm_generator(chatMessage)
@@ -276,7 +250,9 @@ def _get_rag_data(vlm_report:str):
         if query:
             query_text += query
     print(f"query_text: {query_text}")
-    v_data = encode(query_text)
+    query_list = []
+    query_list.append(query_text)
+    v_data = embedding_api(query_list)[0]
 
     sources = ["qa", "paper"]
     return RAGService.get_rag_data(v_data, sources)
@@ -374,7 +350,7 @@ class MedicalService:
         medi_info.body_part = body_part
         yield {"status": "DICOM파일 분석을 완료하였습니다..."}
 
-        yield {"status": "이미지를 분석합니다..."}
+        yield {"status": f"{len(image_data_info)}장의 이미지를 분석합니다..."}
         vlm_report = _vlm_analyze(image_data_info)
         print(f"vlm_report: {vlm_report}")
         yield {"status": "이미지를 분석이 끝났습니다..."}
@@ -510,7 +486,7 @@ class MedicalService:
                 combined = f"Medical Question: {question.strip()}\nExpert Answer: {answer.strip()}"
                 qa_texts.append(combined)
 
-            qa_v_list = list_encode(qa_texts)
+            qa_v_list = embedding_api(qa_texts)
         except Exception as e:
             print(f"Q&A 전처리 error: {e}")
 
@@ -549,7 +525,7 @@ class MedicalService:
                     paper_chunks_data.append({"title": title, "content": chunk_str, "page_num": page_num})
 
             chunk_texts = [item["content"] for item in paper_chunks_data]
-            paper_v_list = list_encode(chunk_texts)
+            paper_v_list = embedding_api(chunk_texts)
         except Exception as e:
             print(f"paper 전처리 error: {e}")
 

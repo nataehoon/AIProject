@@ -1,7 +1,8 @@
 from datasets import load_dataset
-from sentence_transformers import SentenceTransformer
+# from sentence_transformers import SentenceTransformer
 import numpy as np
 from config import DEFAULT_EMBEDDING_MODEL
+from modules.ai_processor import embedding_api
 
 def get_qa_data():
     print("허깅페이스 서버에서 의학 데이터셋(QA) 다운로드를 시작합니다...")
@@ -26,7 +27,7 @@ def get_qa_data():
             print(f"[{index + 1}번 가공 데이터]: {combined_text[:200]}...")
 
     # 임베딩    
-    embedding_model = SentenceTransformer(DEFAULT_EMBEDDING_MODEL)
+    # embedding_model = SentenceTransformer(DEFAULT_EMBEDDING_MODEL)
 
     qa_combined = []
     for content in dataset:
@@ -34,7 +35,7 @@ def get_qa_data():
         qa_combined.append(combine_text)
 
     print("QA 데이터 가공 완료")
-    qa_embeddings = embedding_model.encode(qa_combined)
+    qa_embeddings = embedding_api(qa_combined)
     print("임베딩 모델에 전달")
 
     for index, text in enumerate(dataset):

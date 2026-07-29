@@ -182,7 +182,7 @@ def run_vlm_generator(chatMessage: List[Dict[str, Any]], response_format: Dict[s
 #                     f"OpenAI VLM streaming error: {event.get('message', event)}"
 #                 )
 
-def classification_colab_api(image_info: list[dict[str, Any]]):
+def classification_api(image_info: list[dict[str, Any]]):
     files = []
     for metadata in image_info:
         
@@ -196,7 +196,7 @@ def classification_colab_api(image_info: list[dict[str, Any]]):
     
     return response.json()
 
-def detection_colab_api(detection_info: list[dict[str, Any]]):
+def detection_api(detection_info: list[dict[str, Any]]):
     files = []
     for metadata in detection_info:
         image = metadata.get("image_buffer")
@@ -210,7 +210,7 @@ def detection_colab_api(detection_info: list[dict[str, Any]]):
 
     return response.json()
 
-def segmentation_colab_api(segmentation_info: list[dict[str, Any]]):
+def segmentation_api(segmentation_info: list[dict[str, Any]]):
     files = []
     for metadata in segmentation_info:
         image = metadata.get("image_buffer")
@@ -223,3 +223,9 @@ def segmentation_colab_api(segmentation_info: list[dict[str, Any]]):
 
     return response.json()
 
+def embedding_api(texts: list[str]):
+
+    response = requests.post(config.EMBEDDING_API_URL, json={"texts": texts})
+    response.raise_for_status()
+
+    return response.json()["embeddings"]
