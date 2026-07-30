@@ -4,9 +4,9 @@
   "settings": {
     "width": 2000,
     "height": 2000,
-    "scrollTop": 0,
-    "scrollLeft": 0,
-    "zoomLevel": 1,
+    "scrollTop": -400,
+    "scrollLeft": -48.8405,
+    "zoomLevel": 0.88,
     "show": 510,
     "database": 16,
     "databaseName": "",
