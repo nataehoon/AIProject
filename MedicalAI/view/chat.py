@@ -6,6 +6,29 @@ st.set_page_config(
     page_icon="💬",
     layout="wide"
 )
+st.markdown(
+    """
+    <style>
+    .stApp {
+        background:radial-gradient(circle at 92% 0%,rgba(41,98,255,.06),transparent 26rem),#f5f7fa;
+    }
+    [data-testid="stHeader"] {
+        background:rgba(245,247,250,.82);
+    }
+    [data-testid="stBottom"],
+    [data-testid="stBottom"] > div,
+    [data-testid="stBottomBlockContainer"] {
+        background:#f5f7fa!important;
+    }
+    [data-testid="stChatInput"],
+    [data-testid="stChatInput"] > div,
+    [data-testid="stChatInput"] textarea {
+        background:#ffffff!important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
  
 if "global_chat_history" not in st.session_state:
     st.session_state.global_chat_history = []

@@ -22,3 +22,6 @@ data/
 */extracted_texts
 */rawData
 */result
+
+# nohup
+*/nohup.out

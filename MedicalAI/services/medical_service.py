@@ -4,7 +4,7 @@ from datetime import datetime
 from datasets import load_dataset
 from config import QA_DATASET_MODEL, PAPER_DATASET_MODEL
 from modules.dicomdir_processor import process_dicom_zip, dicom_analyze_process
-from modules.ai_processor import run_vlm_generator, run_llm_generator, embedding_api
+from modules.ai_processor import run_vlm_generator, run_llm_generator, embedding_api, rag_data_api
 from services.rag_service import RAGService
 from typing import Any
 import matplotlib.pyplot as plt
@@ -27,7 +27,7 @@ def _vlm_analyze(image_data_info: list[dict[str, Any]]):
         image_info_lines.append(f"image {image_index}: {data_info.get("description")}, Slice{data_info.get("slice_number")}, {data_info.get("classification").get("label")}, Original MRI")
 
         del data_info["image"]["data"]
-        
+
     image_info = "\n".join(image_info_lines)
     print(f"image_info: {image_info}")
 
@@ -51,7 +51,7 @@ def _vlm_analyze(image_data_info: list[dict[str, Any]]):
                 Produce a concise preliminary report with Findings, Impression, and Limitations.
                 """
     print(f"vlm_prompt: {vlm_prompt}")
-    
+
     chatMessage = [{"role": "user", "content": vlm_prompt, "images": image_batches}]
     vlm_response = run_vlm_generator(chatMessage)
     # vlm_response = run_openai_vlm_generator(chatMessage)
@@ -214,7 +214,7 @@ def _vlm_detail_research(total_slices: int, target_modality: str, body_part: str
                             - Key Associated Findings: [State key associated findings like bursitis, joint effusion, fluid collection, bone marrow edema, osteophytes/bony spurs, or canal stenosis. If none, state "None".]
                             - Overall Conclusion: [State the final core diagnosis based on this slice range, and choose exactly one treatment category from: Normal / Conservative / Surgical Evaluation]
                             """.strip()
-        
+
         research_dicom = [{"role": "user", "content": research_prompt, "images": batch_images}]
         vlm_response = run_vlm_generator(research_dicom)
 
@@ -225,14 +225,14 @@ def _vlm_detail_research(total_slices: int, target_modality: str, body_part: str
                 research_text += chunk
         vlm_text += f"{research_text}\n\n"
         print(f"research_text: {research_text}")
-        
+
     if vlm_text:
         print(f"vlm_text: {vlm_text}")
         yield vlm_text
 
 def _get_rag_data(vlm_report:str):
     query_prompt = """You are generating a retrieval query for a medical knowledge base.
-    
+
                     Given the structured imaging findings,
 
                     - Preserve all clinically significant abnormalities.
@@ -256,7 +256,477 @@ def _get_rag_data(vlm_report:str):
 
     sources = ["qa", "paper"]
     return RAGService.get_rag_data(v_data, sources)
-    
+
+def _create_graph_prompt(chunks: list[dict], relation_types: list[str], entity_types: list[str]) -> str:
+    chunk_blocks = []
+
+    for chunk in chunks:
+        chunk_blocks.append(
+                        f"""
+            [CHUNK_ID]
+            {chunk["chunk_id"]}
+
+            [TEXT]
+            {chunk["content"]}
+            """
+                    )
+
+    joined_chunks = "\n\n".join(chunk_blocks)
+
+    return f"""
+            You are extracting a medical knowledge graph from multiple PubMed title-and-abstract records.
+
+            Process each chunk independently.
+
+            Extract only information explicitly stated in the source text.
+            Do not merge or normalize entities across different chunks yet.
+            Do not add external medical knowledge.
+
+
+
+            Allowed entity types:
+            {", ".join(entity_types)}
+
+            - DISEASE:
+            A diagnosed disease, disorder, syndrome, tumor, or pathological condition.
+
+            - SYMPTOM:
+            A subjective complaint reported by the patient.
+
+            - ANATOMY:
+            A normal body part, organ, bone, muscle, tendon, joint, or anatomical region.
+
+            - IMAGING_MODALITY:
+            An imaging technique such as MRI, CT, radiography, or ultrasound.
+
+            - IMAGING_FINDING:
+            An abnormal observation identified through imaging.
+
+            - CLINICAL_FINDING:
+            An abnormal observation identified through history or physical examination.
+
+            - PROCEDURE:
+            A diagnostic or therapeutic procedure performed on the patient.
+
+            - TREATMENT:
+            A therapeutic intervention or postoperative management.
+
+            - PATIENT_CHARACTERISTIC:
+            Age, sex, or other explicitly stated patient characteristics.
+
+            Allowed relationship types and directions:
+            {", ".join(relation_types)}
+
+            - X CAUSES Y
+            X: DISEASE
+            Y: SYMPTOM, CLINICAL_FINDING
+
+            - X LOCATED_IN Y
+            X: DISEASE, IMAGING_FINDING, CLINICAL_FINDING
+            Y: ANATOMY
+
+            - X DETECTED Y
+            X: IMAGING_MODALITY, PROCEDURE
+            Y: DISEASE, IMAGING_FINDING, CLINICAL_FINDING
+
+            - X SHOWS_FINDING Y
+            X: IMAGING_MODALITY, PROCEDURE
+            Y: IMAGING_FINDING, CLINICAL_FINDING
+
+            - X TREATED Y
+            X: TREATMENT, PROCEDURE
+            Y: DISEASE
+
+            - X CONFIRMS Y
+            X: PROCEDURE
+            Y: DISEASE, IMAGING_FINDING, CLINICAL_FINDING
+
+            - X PRESENTS_WITH Y
+            X: PATIENT_CHARACTERISTIC
+            Y: SYMPTOM, CLINICAL_FINDING
+
+            - X UNDERGOES Y
+            X: PATIENT_CHARACTERISTIC
+            Y: PROCEDURE
+
+            - X RECEIVES Y
+            X: PATIENT_CHARACTERISTIC
+            Y: TREATMENT
+
+            - X IS_A Y
+            X: More specific concept
+            Y: More general concept
+            Use only when explicitly supported by the text.
+
+            Critical rules:
+
+            1. Use only the allowed entity types.
+            2. Use only the allowed relationship types.
+            3. Do not invent new entity or relationship type names.
+            4. Every relationship source and target must exactly match an entity name from the same chunk's entities array.
+            5. Do not use abbreviations in relationships unless the abbreviation is also the exact entity name.
+            6. Do not use generic names such as "patient" when the entity is named "18-year-old girl".
+            7. Add every explicitly stated relationship endpoint to the entities array.
+            8. Do not create reverse duplicate relationships.
+            9. Follow the relationship direction definitions exactly.
+            10. Prefer the most specific entity name explicitly supported by the text.
+            11. Do not infer relationships not directly stated in the text.
+            12. If no valid entities or relationships exist, return empty arrays.
+            13. Preserve the original chunk_id exactly.
+            14. Return valid JSON only.
+            15. Do not wrap the response in markdown code fences.
+            16. Do not include any text before or after the JSON.
+
+            Before returning the JSON, internally verify:
+
+            - every relationship endpoint exists in entities
+            - every relationship follows the defined direction
+            - every entity type is allowed
+            - every relationship type is allowed
+            - no duplicate or reverse duplicate relationship exists
+
+            Return exactly this structure:
+
+            {{
+            "results": [
+                {{
+                "chunk_id": "chunk id",
+                "entities": [
+                    {{
+                    "name": "entity name",
+                    "type": "ENTITY_TYPE",
+                    "description": "short description grounded only in the chunk"
+                    }}
+                ],
+                "relationships": [
+                    {{
+                    "source": "exact entity name",
+                    "target": "exact entity name",
+                    "type": "RELATION_TYPE",
+                    "description": "short relationship description grounded only in the chunk"
+                    }}
+                ]
+                }}
+            ]
+            }}
+
+            Chunks:
+            {joined_chunks}
+            """
+
+def _validate_graph_result(result: dict, allowed_relation_types: list[str], allowed_entity_types: list[str]):
+    error_items: list[dict] = []
+    errors = []
+
+    results = json.loads(result)
+    results = results.get("results")
+
+    for result in results:
+        entity_errors = []
+        relationship_errors = []
+
+        entities = result.get("entities", [])
+        relationships = result.get("relationships", [])
+
+        entity_names = {
+            entity.get("name", "").strip() for entity in entities if entity.get("name")
+        }
+
+        entity_types = {entity.get("type") for entity in entities}
+
+        for index, entity_type in enumerate(entity_types):
+            if entity_type not in allowed_entity_types:
+                errors.append(f"허용되지 않은 엔티티 타입: {entity_type}")
+                entity_errors.append({
+                    "error_item": entities[index],
+                    "error_messege": f"허용되지 않은 엔티티 타입: {entity_type}"
+                    })
+
+        for index, relationship in enumerate(relationships):
+            source = relationship.get("source", "").strip()
+            target = relationship.get("target", "").strip()
+            relation_type = relationship.get("type", "").strip()
+
+            if source not in entity_names:
+                errors.append(f"relationships[{index}] source 엔티티 없음: {source}")
+                relationship_errors.append({
+                    "error_item": relationships[index],
+                    "error_messege": f"source 엔티티 없음: {source}"
+                    })
+
+            if target not in entity_names:
+                errors.append(f"relationships[{index}] target 엔티티 없음: {target}")
+                relationship_errors.append({
+                    "error_item": relationships[index],
+                    "error_messege": f"target 엔티티 없음: {target}"
+                    })
+
+            if relation_type not in allowed_relation_types:
+                errors.append(f"relationships[{index}] 허용되지 않은 관계 타입: {relation_type}")
+                relationship_errors.append({
+                    "error_item": relationships[index],
+                    "error_messege": f"허용되지 않은 관계 타입: {relation_type}"
+                    })
+
+        error_items.append({
+            "chunk_id": result.get("chunk_id"),
+            "entities": entities,
+            "entity_errors": entity_errors,
+            "relationship_errors": relationship_errors
+        })
+
+    for error in errors:
+        print(error)
+
+    return error_items
+
+def _revalidation_graph_prompt(revalidation_items: list[dict], relation_types: list[str]):
+    revalidation_data = []
+
+    for item in revalidation_items:
+        revalidation_data.append(f"[CHUNK ID]\n{item.get("chunk_id")}\n\n[Original Paper]\n{item.get("metadata_content")}\n\n{item.get("revalidation_data")}")
+
+    return f"""
+You are a medical knowledge graph validator.
+Your task is NOT to extract a new knowledge graph.
+You are reviewing an existing knowledge graph and repairing only the invalid items.
+The extracted graph is the primary source.
+The original paper is provided only as evidence to verify whether the extracted graph is correct.
+Never regenerate the graph from the original paper.
+
+--------------------------------
+General Rules
+--------------------------------
+
+1. Preserve every valid entity.
+2. Preserve every valid relationship.
+3. Modify only the supplied invalid entities or invalid relationships.
+4. Never invent facts that are not explicitly stated in the original paper.
+5. Never rename an existing valid entity.
+6. Never modify the type of an existing valid entity.
+7. Never rewrite descriptions of valid entities.
+8. Never regenerate the entire graph.
+9. Never regenerate entities that are already valid.
+10. Never regenerate relationships that are already valid.
+11. Preserve chunk_id exactly.
+
+--------------------------------
+Entity Rules
+--------------------------------
+
+Every relationship source and target MUST exactly match an entity name.
+Always reuse an existing entity whenever possible.
+Only create a new entity when ALL of the following are true:
+- the entity is explicitly stated in the paper
+- the relationship cannot be repaired using an existing entity
+- the new entity is required to repair the relationship
+Never create duplicate entities.
+
+When creating a new entity, choose an entity type that is consistent with the relationship rules above.
+
+Examples:
+
+- Physical examination → PROCEDURE
+- Histologic examination → PROCEDURE
+- Computed tomography → IMAGING_MODALITY
+- Magnetic resonance imaging → IMAGING_MODALITY
+- Shoulder pain → SYMPTOM
+- Winging of the right scapula → CLINICAL_FINDING
+
+If an updated relationship uses an entity name that does not exist in the existing entity list, you MUST include that entity as a complete object in added_entities.
+Before returning JSON, build the set:
+existing entity names + added entity names
+Every updated relationship source and target MUST exactly match a name in that set.
+Never return an updated relationship with an unresolved source or target.
+
+--------------------------------
+Relationship Rules
+--------------------------------
+
+Only use the following relationship types.
+{"\n- ".join(relation_types)}
+
+Never create any relationship type outside this list.
+Relationship source and target MUST always be entity names.
+Never use relationship names as source or target.
+Invalid examples:
+target = "causes"
+target = "shows_finding"
+target = "located_in"
+target = "undergoes"
+target = "receives"
+target = "confirms"
+
+When adding a missing entity, its entity type must be selected only from the allowed entity types.
+A PROCEDURE may use SHOWS_FINDING or CONFIRMS.
+PRESENTS_WITH may only have PATIENT_CHARACTERISTIC as its source.
+IMAGING_MODALITY must only be used for imaging techniques such as CT or MRI.
+Histologic examination is a PROCEDURE, not an IMAGING_MODALITY.
+
+--------------------------------
+Relationship Direction Rules
+--------------------------------
+
+Correct:
+
+Disease
+    CAUSES
+Symptom
+
+Disease
+    LOCATED_IN
+Anatomy
+
+Disease
+    DETECTED
+Imaging Modality
+
+Procedure
+    CONFIRMS
+Disease
+
+Patient
+    PRESENTS_WITH
+Symptom
+
+Patient
+    UNDERGOES
+Procedure
+
+Patient
+    RECEIVES
+Treatment
+
+Wrong examples:
+
+Symptom
+    CAUSES
+Disease
+
+Anatomy
+    LOCATED_IN
+Disease
+
+Imaging Modality
+    DETECTED
+Disease
+
+Disease
+    CONFIRMS
+Procedure
+
+Procedure
+    UNDERGOES
+Patient
+
+Treatment
+    RECEIVES
+Patient
+
+--------------------------------
+Repair Policy
+--------------------------------
+
+Prefer repairing over removing.
+Before removing a relationship:
+1. Try replacing the source with an existing entity.
+2. Try replacing the target with an existing entity.
+3. Try correcting the relationship direction.
+4. Try correcting the relationship type.
+5. Try adding one missing entity if it is explicitly mentioned in the paper.
+Only remove a relationship if it cannot be repaired.
+
+--------------------------------
+Validation Checklist
+--------------------------------
+
+Before returning the result verify:
+
+✓ every relationship source exists in entities
+✓ every relationship target exists in entities
+✓ every relationship type is valid
+✓ no duplicated entities
+✓ no duplicated relationships
+✓ no relationship name appears as source or target
+✓ no invalid relationship direction exists
+
+--------------------------------
+Output Format
+--------------------------------
+
+The output fields must use these exact schemas.
+
+added_entities:
+[
+  {{
+    "name": "...",
+    "type": "...",
+    "description": "..."
+  }}
+]
+
+updated_relationships:
+[
+  {{
+    "original": {{
+      "source": "...",
+      "target": "...",
+      "type": "..."
+  }},
+    "updated": {{
+      "source": "...",
+      "target": "...",
+      "type": "...",
+      "description": "..."
+    }}
+  }}
+]
+
+removed_relationships:
+[
+  {{
+    "source": "...",
+    "target": "...",
+    "type": "..."
+  }}
+]
+
+Never return plain strings inside added_entities.
+
+Prefer updating a relationship over removing it.
+
+A removed relationship must not also appear in updated_relationships.
+
+For each invalid relationship, choose exactly one:
+- update
+- remove
+
+Never return both actions for the same relationship.
+
+Return JSON only.
+
+{{
+  "results": [
+    {{
+      "chunk_id": "...",
+
+      "added_entities": [],
+
+      "updated_entities": [],
+
+      "removed_entities": [],
+
+      "updated_relationships": [],
+
+      "removed_relationships": []
+    }}
+  ]
+}}
+
+
+{"\n\n".join(revalidation_data)}
+    """
+
 class MedicalService:
     @staticmethod
     def get_my_mediinfo(id: int) -> list["Mediinfo"] | None:
@@ -330,7 +800,7 @@ class MedicalService:
             "SELECT document_name, page_number, chunk_index, chunk_content, embedding, CURRENT_TIMESTAMP as create_at, (SELECT id FROM prod_version_info WHERE version = %s" \
                     ") as version_id from medical_paper_chunks_staging WHERE version = %s"
             params = (version, version)
-            
+
             execute_non_query(query, params)
 
     @staticmethod
@@ -345,7 +815,7 @@ class MedicalService:
         patientage = image_data_info[0].get("patientage")
         modality = image_data_info[0].get("modality")
         body_part = image_data_info[0].get("body_part")
-        
+
         medi_info.modality = modality
         medi_info.body_part = body_part
         yield {"status": "DICOM파일 분석을 완료하였습니다..."}
@@ -357,7 +827,7 @@ class MedicalService:
 
         yield {"status": "분석 데이터의 재검증을 위한 데이터를 조회 합니다..."}
         rag_data = _get_rag_data(vlm_report)
-        
+
         yield {"status": "재검증을 위한 데이터와 분석 데이터를 LLM에게 전송합니다..."}
         verification_prompt = f"""
                             You are a Senior Radiologist and a Medical Report Validation AI.\n
@@ -471,77 +941,70 @@ class MedicalService:
             yield {"status": f"실패하였습니다. {dicom_info["error"]}"}
 
     @staticmethod
-    def run_rag_pipeline():
-        yield 1
-        qa_dataset = load_dataset(QA_DATASET_MODEL, split="train[:200]")
+    def run_rag_pipeline(type: str):
+        entity_types = [
+                "DISEASE",
+                "SYMPTOM",
+                "ANATOMY",
+                "IMAGING_MODALITY",
+                "IMAGING_FINDING",
+                "CLINICAL_FINDING",
+                "PROCEDURE",
+                "TREATMENT",
+                "PATIENT_CHARACTERISTIC",
+            ]
+        relation_types = [
+                "CAUSES",
+                "LOCATED_IN",
+                "DETECTED",
+                "SHOWS_FINDING",
+                "TREATED",
+                "DIAGNOSED",
+                "IS_A",
+                "PRESENTS_WITH",
+                "UNDERGOES",
+                "RECEIVES",
+                "CONFIRMS"
+            ]
 
-        yield 2
-        try:
-            qa_texts = []
-            for row in qa_dataset:
-                question = row.get("question") or ""
-                answer = row.get("answer") or ""
-                if not question or not answer:
-                    continue
-                combined = f"Medical Question: {question.strip()}\nExpert Answer: {answer.strip()}"
-                qa_texts.append(combined)
+        yield {"step": 1, "status": "논문 데이터 준비"}
+        print("논문 데이터를 다운로드 합니다.")
+        chunks = rag_data_api(type)
 
-            qa_v_list = embedding_api(qa_texts)
-        except Exception as e:
-            print(f"Q&A 전처리 error: {e}")
+        yield {"step": 2, "status": "의료 Knowledge Graph 생성"}
+        prompt = _create_graph_prompt(chunks, relation_types, entity_types)
 
-        yield 3
-        now = datetime.now().strftime("%Y-%m-%d")
-        qa_queries_and_params = []
-        cleanup_query = "DELETE FROM medical_qa_knowledge_staging WHERE version = %s"
-        cleanup_params = (now,)
-        qa_queries_and_params.append((cleanup_query, cleanup_params))
+        print("데이터를 Graph화 합니다.")
+        message = [{"role": "user", "content": prompt}]
+        response = run_llm_generator(message, True)
+        yield {"step": 3, "status": "데이터 저장"}
 
-        qa_query = "INSERT INTO medical_qa_knowledge_staging(question, answer, combined_content, specialty, embedding, version) VALUES(%s, %s, %s, %s, %s, %s);"
-        for index, row in enumerate(qa_dataset):
-            qa_param = (row['question'], row['answer'], qa_texts[index], "General", qa_v_list[index], now)
-            qa_queries_and_params.append((qa_query, qa_param))
+        result = ""
+        for text in response:
+            if text:
+                result += text
 
-        qa_fifo_query = "DELETE FROM medical_qa_knowledge_staging WHERE version NOT IN (SELECT version FROM (SELECT DISTINCT version FROM medical_qa_knowledge_staging ORDER BY version DESC LIMIT 3) AS tmp);"
-        qa_queries_and_params.append((qa_fifo_query, ()))
+        error_items = _validate_graph_result(result, relation_types, entity_types)
 
-        execute_transaction_query(qa_queries_and_params)
+        yield {"step": 4, "status": "오류 데이터 재검증"}
+        print("Graph화가 잘못된 데이터를 재검증 합니다.")
+        revalidation_items = []
+        for error_item in error_items:
+            content = next(chunk for chunk in chunks if chunk.get("chunk_id") == error_item.get("chunk_id"))
+            revalidation_items.append({
+                "chunk_id": content.get("chunk_id"),
+                "metadata_content": content.get("content"),
+                "revalidation_data": f"[Extracted Graph]\n{error_item.get("entities")} - error entitiy items\n{error_item.get("entity_errors")}\n\n- error relationship items\n{error_item.get("relationship_errors")}"
+            })
 
-        yield 4
-        paper_dataset = load_dataset(PAPER_DATASET_MODEL, split="train[:200]")
+        revalidation_prompt = _revalidation_graph_prompt(revalidation_items, relation_types)
+        reval_message = [{"role": "user", "content": revalidation_prompt}]
+        reval_response = run_llm_generator(reval_message, True)
 
-        yield 5
-        try:
-            paper_chunks_data = []
-            for paper in paper_dataset:
-                title = paper["title"]
-                abstract = paper["abstract"]
+        reval_result = ""
+        for text in reval_response:
+            if text:
+                reval_result += text
 
-                page_num = 0
-                chunk_size = 1000
-                for start_idx in range(0, len(abstract), chunk_size):
-                    page_num += 1
-                    chunk_str = abstract[start_idx: start_idx + chunk_size]
-                    paper_chunks_data.append({"title": title, "content": chunk_str, "page_num": page_num})
-
-            chunk_texts = [item["content"] for item in paper_chunks_data]
-            paper_v_list = embedding_api(chunk_texts)
-        except Exception as e:
-            print(f"paper 전처리 error: {e}")
-
-        yield 6
-        paper_queries_and_params = []
-        paper_clean_query = "DELETE FROM medical_paper_chunks_staging WHERE version = %s"
-        paper_clean_param = (now,)
-        paper_queries_and_params.append((paper_clean_query, paper_clean_param))
-
-        paper_query = "INSERT INTO medical_paper_chunks_staging(document_name, page_number, chunk_index, chunk_content, embedding, version) VALUES(%s, %s, %s, %s, %s, %s);"
-        for index, item in enumerate(paper_chunks_data):
-            paper_params = (item["title"], item["page_num"], index, item["content"], paper_v_list[index], now)
-            paper_queries_and_params.append((paper_query, paper_params))
-
-        paper_fifo_query = "DELETE FROM medical_paper_chunks_staging WHERE version NOT IN (SELECT version FROM (SELECT DISTINCT version FROM medical_paper_chunks_staging ORDER BY version DESC LIMIT 3) AS tmp);"
-        paper_queries_and_params.append((paper_fifo_query, ()))
-
-        execute_transaction_query(paper_queries_and_params)
-        yield 7
+        print(reval_result)
+        yield {"step": 5, "status": "최종 저장"}
