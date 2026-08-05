@@ -1,6 +1,6 @@
-from modules.db_repository import execute_select_query, execute_non_query, execute_transaction_query
+from modules.db_repository import execute_select_query, execute_non_query, execute_transaction_query, execute_non_query_returning, execute_non_query_many
 from models.mediinfo import Mediinfo, VersionInfo, QA_RawData, Paper_RawData
-from datetime import datetime
+from datetime import datetime, UTC
 from datasets import load_dataset
 from config import QA_DATASET_MODEL, PAPER_DATASET_MODEL
 from modules.dicomdir_processor import process_dicom_zip, dicom_analyze_process
@@ -10,6 +10,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import io, base64
 import json
+import hashlib
 
 def _vlm_analyze(image_data_info: list[dict[str, Any]]):
     image_info_lines = []
@@ -416,69 +417,79 @@ def _create_graph_prompt(chunks: list[dict], relation_types: list[str], entity_t
 
 def _validate_graph_result(result: dict, allowed_relation_types: list[str], allowed_entity_types: list[str]):
     error_items: list[dict] = []
-    errors = []
+    valid_items = []
 
     results = json.loads(result)
     results = results.get("results")
 
     for result in results:
         entity_errors = []
-        relationship_errors = []
-
         entities = result.get("entities", [])
-        relationships = result.get("relationships", [])
+        entity_types = [entity.get("type") for entity in entities]
 
-        entity_names = {
-            entity.get("name", "").strip() for entity in entities if entity.get("name")
-        }
-
-        entity_types = {entity.get("type") for entity in entities}
-
+        valid_entitys = []
         for index, entity_type in enumerate(entity_types):
             if entity_type not in allowed_entity_types:
-                errors.append(f"허용되지 않은 엔티티 타입: {entity_type}")
                 entity_errors.append({
+                    "entity_index": index,
                     "error_item": entities[index],
                     "error_messege": f"허용되지 않은 엔티티 타입: {entity_type}"
                     })
+            # else:
+            valid_entitys.append({
+                "entity_index": index,
+                "entities": entities[index],
+                "status": "VALID"})
 
+        relationship_errors = []
+        relationships = result.get("relationships", [])
+        entity_names = [entity.get("name", "").strip() for entity in entities if entity.get("name")]
+        
+        valid_relationships = []
         for index, relationship in enumerate(relationships):
             source = relationship.get("source", "").strip()
             target = relationship.get("target", "").strip()
             relation_type = relationship.get("type", "").strip()
 
             if source not in entity_names:
-                errors.append(f"relationships[{index}] source 엔티티 없음: {source}")
                 relationship_errors.append({
+                    "relationship_index": index,
                     "error_item": relationships[index],
                     "error_messege": f"source 엔티티 없음: {source}"
                     })
-
-            if target not in entity_names:
-                errors.append(f"relationships[{index}] target 엔티티 없음: {target}")
+            elif target not in entity_names:
                 relationship_errors.append({
+                    "relationship_index": index,
                     "error_item": relationships[index],
                     "error_messege": f"target 엔티티 없음: {target}"
                     })
-
-            if relation_type not in allowed_relation_types:
-                errors.append(f"relationships[{index}] 허용되지 않은 관계 타입: {relation_type}")
+            elif relation_type not in allowed_relation_types:
                 relationship_errors.append({
+                    "relationship_index": index,
                     "error_item": relationships[index],
                     "error_messege": f"허용되지 않은 관계 타입: {relation_type}"
                     })
+            # else:
+            valid_relationships.append({
+                "relationship_index": index,
+                "relationships": relationships[index],
+                "status": "VALID"})
 
-        error_items.append({
+        if entity_errors or relationship_errors:
+            error_items.append({
+                "chunk_id": result.get("chunk_id"),
+                "entities": entities,
+                "entity_errors": entity_errors,
+                "relationship_errors": relationship_errors
+            })
+        # else:
+        valid_items.append({
             "chunk_id": result.get("chunk_id"),
-            "entities": entities,
-            "entity_errors": entity_errors,
-            "relationship_errors": relationship_errors
+            "entities": valid_entitys,
+            "relationships": valid_relationships
         })
 
-    for error in errors:
-        print(error)
-
-    return error_items
+    return valid_items, error_items
 
 def _revalidation_graph_prompt(revalidation_items: list[dict], relation_types: list[str]):
     revalidation_data = []
@@ -777,6 +788,209 @@ class MedicalService:
         return (qa_raw_list, paper_raw_list)
 
     @staticmethod
+    def save_document(chunks: list[dict]):
+        queries_params: list[tuple[str, tuple]] = []
+        for chunk in chunks:
+            query = "INSERT INTO graph_documents(document_id, chunk_id, chunk_index, title, abstract, content, journal, publication_year, mesh_terms, source_url)" \
+            "VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT(document_id) DO NOTHING;"
+            metadata = chunk.get("metadata")
+            content = chunk.get("content")
+            param = (chunk.get("document_id"), chunk.get("chunk_id"), chunk.get("chunk_index"), metadata.get("title"), metadata.get("abstract"), 
+                     content, metadata.get("journal"), int(metadata.get("year")) if metadata.get("year") else None, 
+                     json.dumps(metadata.get("mesh_terms", [])), metadata.get("source_url"))
+
+            queries_params.append((query, param))
+
+            query = "INSERT INTO graph_document_jobs(document_id, extraction_version, content_hash) " \
+            "VALUES(%s, %s, %s) ON CONFLICT(document_id, extraction_version) DO NOTHING;"
+            content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            param = (chunk.get("document_id"), "graph-extraction-v1", content_hash)
+
+            queries_params.append((query, param))
+
+        execute_transaction_query(queries_params)
+
+    @staticmethod
+    def update_document_jobs(chunks: list[dict]):
+        queries_params = []
+        for chunk in chunks:
+            job_info = chunk.get("job_info")
+            query = """
+                    UPDATE graph_document_jobs SET
+                    status = %s,
+                    extraction_attempt_count = %s,
+                    repair_attempt_count = %s,
+                    last_error = COALESCE(%s, last_error),
+                    last_attempt_at = COALESCE(%s, last_attempt_at),
+                    completed_at = COALESCE(%s, completed_at),
+                    updated_at = %s
+                    WHERE document_id = %s
+                    """
+            param = (
+                job_info.get("status"), 
+                job_info.get("extraction_attempt_count"), 
+                job_info.get("repair_attempt_count"), 
+                job_info.get("last_error"), 
+                job_info.get("last_attempt_at"),
+                job_info.get("completed_at"),
+                datetime.now(UTC),
+                chunk.get("document_id")
+                )
+
+            queries_params.append((query, param))
+
+        execute_transaction_query(queries_params)
+
+    @staticmethod
+    def save_rag_data(chunks: list[dict], rag_data: list[dict]):
+        queries_params = []
+
+        query = """
+                UPDATE graph_document_jobs SET
+                status = %s,
+                extraction_attempt_count = %s,
+                repair_attempt_count = %s,
+                last_error = COALESCE(%s, last_error),
+                last_attempt_at = COALESCE(%s, last_attempt_at),
+                completed_at = COALESCE(%s, completed_at),
+                updated_at = %s
+                WHERE document_id = %s
+                """
+
+        entity_query = """INSERT INTO graph_entities(job_id, entity_index, name, entity_type, description, status, original_data)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (job_id, entity_index)
+                            DO UPDATE SET 
+                                name = EXCLUDED.name,
+                                entity_type = EXCLUDED.entity_type,
+                                description = EXCLUDED.description,
+                                status = EXCLUDED.status
+                            RETURNING job_id, entity_id, name;
+                            """
+
+        relationship_query = """INSERT INTO graph_relationships(
+                                    job_id, 
+                                    relationship_index, 
+                                    source_entity_id, 
+                                    target_entity_id, 
+                                    relationship_type, 
+                                    description, 
+                                    status, 
+                                    original_data)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (job_id, relationship_index)
+                    DO UPDATE SET
+                        source_entity_id=EXCLUDED.source_entity_id,
+                        target_entity_id=EXCLUDED.target_entity_id,
+                        relationship_type=EXCLUDED.relationship_type,
+                        description=EXCLUDED.description,
+                        status=EXCLUDED.status"""
+
+        params = []
+        entity_params = []
+        relationship_params = []
+        try:
+            for chunk, rag in zip(chunks, rag_data):
+                job_info = chunk.get("job_info")
+                params.append((job_info.get("status"), 
+                                job_info.get("extraction_attempt_count"), 
+                                job_info.get("repair_attempt_count"), 
+                                job_info.get("last_error"), 
+                                job_info.get("last_attempt_at"),
+                                job_info.get("completed_at"),
+                                datetime.now(UTC),
+                                chunk.get("document_id")))
+
+                entity_list = rag.get("entities", [])
+                for entity in entity_list:
+                    index = entity.get("entity_index")
+                    item = entity.get("entities")
+                    entity_params.append((job_info.get("job_id"), 
+                                        index, 
+                                        item.get("name"), 
+                                        item.get("type"), 
+                                        item.get("description"), 
+                                        entity.get("status"), 
+                                        json.dumps(item)))
+            
+            
+            execute_non_query_many(query, params)
+            entity_info = execute_non_query_returning(entity_query, entity_params)
+        except Exception as e:
+            print(f"e: {e}")
+        
+        try:
+            for chunk, rag in zip(chunks, rag_data):
+                job_info = chunk.get("job_info")
+                relationship_list = rag.get("relationships", [])
+                for relationship in relationship_list:
+                    index = relationship.get("relationship_index")
+                    item = relationship.get("relationships")
+                    source_entity_id = next((entity_id for job_id, entity_id, name in entity_info if name == item.get("source") and job_id == job_info.get("job_id")), "")
+                    if not source_entity_id:
+                        continue
+                    target_entity_id = next((entity_id for job_id, entity_id, name in entity_info if name == item.get("target") and job_id == job_info.get("job_id")), "")
+                    if not target_entity_id:
+                        continue
+                    relationship_params.append((job_info.get("job_id"), index, source_entity_id, target_entity_id, item.get("type"), item.get("description"), relationship.get("status"), json.dumps(item)))
+
+            execute_non_query_many(relationship_query, relationship_params)
+        except Exception as e:
+            print(f"e: {e}")
+
+    @staticmethod
+    def get_document():
+        query = """SELECT
+                        A.document_id,
+                        A.chunk_id,
+                        A.chunk_index,
+                        A.title,
+                        A.abstract,
+                        A.content,
+                        A.journal,
+                        A.publication_year,
+                        A.mesh_terms,
+                        A.source_url,
+
+                        B.job_id,
+                        B.status,
+                        B.extraction_attempt_count,
+                        B.repair_attempt_count,
+                        B.last_error 
+                    FROM graph_documents A JOIN graph_document_jobs B 
+                    ON A.document_id = B.document_id 
+                    WHERE B.status = 'PENDING'
+                """
+        document_info = execute_select_query(query)
+
+        chunks: list[dict] = []
+        for doc in document_info:
+            chunks.append({
+                "chunk_id": doc.get("chunk_id"),
+                "document_id": doc.get("document_id"),
+                "chunk_index": doc.get("chunk_index"),
+                "content": doc.get("content"),
+                "metadata": {
+                    "pmid": doc.get("document_id"),
+                    "title": doc.get("title"),
+                    "abstract": doc.get("abstract"),
+                    "journal": doc.get("journal"),
+                    "year": doc.get("publication_year"),
+                    "mesh_terms": doc.get("mesh_terms"),
+                    "source_url": doc.get("source_url")
+                },
+                "job_info": {
+                    "job_id": doc.get("job_id"),
+                    "status": doc.get("status"),
+                    "extraction_attempt_count": int(doc.get("extraction_attempt_count")),
+                    "repair_attempt_count": int(doc.get("repair_attempt_count")),
+                    "last_error": doc.get("last_error")
+                }
+            })
+
+        return chunks
+
+    @staticmethod
     def save_version_select(version: str):
         query = "INSERT INTO prod_version_info(version, active) VALUES(%s, %s) ON CONFLICT (version) DO UPDATE SET active = EXCLUDED.active"
         params = (version, True)
@@ -968,9 +1182,15 @@ class MedicalService:
             ]
 
         yield {"step": 1, "status": "논문 데이터 준비"}
-        print("논문 데이터를 다운로드 합니다.")
-        chunks = rag_data_api(type)
+        if type == 1:
+            print("논문 데이터를 다운로드 합니다.")
+            chunks = rag_data_api()
+            MedicalService.save_document(chunks)
+        else:
+            print("논문 데이터 다운로드를 생략합니다.")
 
+        chunks = MedicalService.get_document()
+    
         yield {"step": 2, "status": "의료 Knowledge Graph 생성"}
         prompt = _create_graph_prompt(chunks, relation_types, entity_types)
 
@@ -984,27 +1204,53 @@ class MedicalService:
             if text:
                 result += text
 
-        error_items = _validate_graph_result(result, relation_types, entity_types)
+        print("데이터를 검증합니다.")
+        valid_items, error_items = _validate_graph_result(result, relation_types, entity_types)
 
-        yield {"step": 4, "status": "오류 데이터 재검증"}
-        print("Graph화가 잘못된 데이터를 재검증 합니다.")
-        revalidation_items = []
-        for error_item in error_items:
-            content = next(chunk for chunk in chunks if chunk.get("chunk_id") == error_item.get("chunk_id"))
-            revalidation_items.append({
-                "chunk_id": content.get("chunk_id"),
-                "metadata_content": content.get("content"),
-                "revalidation_data": f"[Extracted Graph]\n{error_item.get("entities")} - error entitiy items\n{error_item.get("entity_errors")}\n\n- error relationship items\n{error_item.get("relationship_errors")}"
-            })
+        if valid_items:
+            save_data = []
+            for valid_item in valid_items:
+                item = next(chunk for chunk in chunks if chunk.get("chunk_id") == valid_item.get("chunk_id"))
+                job_info = item.get("job_info")
+                job_info["status"] = "COMPLETED"
+                job_info["extraction_attempt_count"] += 1
 
-        revalidation_prompt = _revalidation_graph_prompt(revalidation_items, relation_types)
-        reval_message = [{"role": "user", "content": revalidation_prompt}]
-        reval_response = run_llm_generator(reval_message, True)
+                save_data.append(item)
 
-        reval_result = ""
-        for text in reval_response:
-            if text:
-                reval_result += text
+            print("db저장 시작")
+            MedicalService.save_rag_data(save_data, valid_items)
+            print("db저장 완료")
+        
+        print("Graph화 완료.")
+        return 
+        if error_items:
+            yield {"step": 4, "status": "오류 데이터 재검증"}
+            print("Graph화가 잘못된 데이터를 재검증 합니다.")
+            revalidation_items = []
+            for error_item in error_items:
+                content = next(chunk for chunk in chunks if chunk.get("chunk_id") == error_item.get("chunk_id"))
+                job_info = item.get("job_info")
+                job_info["extraction_attempt_count"] += 1
+                job_info["repair_attempt_count"] += 1
+
+                revalidation_items.append({
+                    "chunk_id": content.get("chunk_id"),
+                    "metadata_content": content.get("content"),
+                    "revalidation_data": f"[Extracted Graph]\n{error_item.get("entities")} - error entitiy items\n{error_item.get("entity_errors")}\n\n- error relationship items\n{error_item.get("relationship_errors")}"
+                })
+
+        if revalidation_items:
+            revalidation_prompt = _revalidation_graph_prompt(revalidation_items, relation_types)
+            reval_message = [{"role": "user", "content": revalidation_prompt}]
+            reval_response = run_llm_generator(reval_message, True)
+
+            reval_result = ""
+            for text in reval_response:
+                if text:
+                    reval_result += text
+
+            
 
         print(reval_result)
+        print(f"chunks: {chunks}")
         yield {"step": 5, "status": "최종 저장"}

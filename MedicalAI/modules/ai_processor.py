@@ -227,9 +227,9 @@ def embedding_api(texts: list[str]):
 
     return response.json()["embeddings"]
 
-def rag_data_api(type):
+def rag_data_api():
 
-    response = requests.post(config.RAG_DATA_API_URL, json={"type": type})
+    response = requests.post(config.RAG_DATA_API_URL)
     response.raise_for_status()
 
     return response.json()

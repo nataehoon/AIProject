@@ -40,6 +40,49 @@ def execute_non_query(query: str, params: tuple = None) -> int:
                 print(f"[non_query 실패]: {e}")
                 return cur.rowcount
 
+def execute_non_query_many(query: str, params: list[tuple] = None):
+    pool = init_connection_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            try:
+                if params:
+                    cur.executemany(
+                    query,
+                    params
+                )
+                    
+                rowcount = cur.rowcount
+
+                conn.commit()
+
+                return rowcount
+            except Exception as e:
+                conn.rollback()
+                print(f"[non_query 실패]: {e}")
+                raise
+
+def execute_non_query_returning(query: str, params: list[tuple] = None):
+    pool = init_connection_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            try:
+                if params:
+                    cur.executemany(
+                    query,
+                    params,
+                    returning=True,
+                )
+                    
+                rows = [cur.fetchone() for _ in cur.results()]
+
+                conn.commit()
+
+                return rows
+            except Exception as e:
+                conn.rollback()
+                print(f"[non_query 실패]: {e}")
+                raise
+
 def execute_transaction_query(queries_params: List[Tuple[str, tuple]]) -> bool:
     pool = init_connection_pool()
     with pool.connection() as conn:

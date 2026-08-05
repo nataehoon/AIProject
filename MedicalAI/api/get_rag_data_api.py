@@ -76,12 +76,13 @@ def _create_doc_chunk(row: dict):
             "abstract": abstract,
             "journal": row.get("journal"),
             "year": row.get("year"),
-            "mesh_terms": row.get("meshMajor")
+            "mesh_terms": row.get("meshMajor"),
+            "source_url": _get_source_url(document_id)
         }
     }
 
 @app.post("/v1/get_rag_data")
-async def get_rag_data(type: str):
+async def get_rag_data():
     file_path = _download_dataset()
     
     print("허깅페이스에서 논문 데이터를 다운로드 합니다.")
