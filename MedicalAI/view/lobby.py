@@ -20,10 +20,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-
-# TODO(get_data.py): get_db_statistics() -> dict
-# 반환 필드: paper_count, entity_count, relation_count, active_version
-#
+status_info = MedicalService.get_rag_status()
 # TODO(get_data.py): get_pipeline_status() -> dict
 # 반환 필드: state(idle/running/success/failed), progress, current_step,
 # processed, total, started_at, steps[{id, state, message}]
@@ -31,12 +28,6 @@ st.set_page_config(
 # TODO(get_data.py): get_rag_error_metrics() -> dict
 # 반환 필드: error_rate, total_tests, wrong_answers, change_from_previous
 
-MOCK_STATS = {
-    "paper_count": 12_842,
-    "entity_count": 38_921,
-    "relation_count": 74_305,
-    "active_version": "v2026.08.04",
-}
 MOCK_PIPELINE = {
     "progress": 68,
     "processed": 8_742,
@@ -555,15 +546,13 @@ with header_right:
 
 # Database overview
 st.markdown('<div class="section-label">Database overview</div>', unsafe_allow_html=True)
-metric_cols = st.columns(4, gap="medium")
+metric_cols = st.columns(3, gap="medium")
 with metric_cols[0]:
-    render_metric_card("저장된 논문", f"{MOCK_STATS['paper_count']:,}", "중복 제거 후 저장된 원문 기준", "▤")
+    render_metric_card("저장된 논문", f"{status_info['paper_count']:,}", "중복 제거 후 저장된 원문 기준", "▤")
 with metric_cols[1]:
-    render_metric_card("추출 엔티티", f"{MOCK_STATS['entity_count']:,}", "질병 · 증상 · 약물 · 해부학 용어", "◇")
+    render_metric_card("추출 엔티티", f"{status_info['entity_count']:,}", "질병 · 증상 · 약물 · 해부학 용어", "◇")
 with metric_cols[2]:
-    render_metric_card("지식 관계", f"{MOCK_STATS['relation_count']:,}", "검증 완료된 엔티티 연결 수", "⌘")
-with metric_cols[3]:
-    render_metric_card("활성 데이터 버전", MOCK_STATS["active_version"], "Production 컬렉션 기준", "↗")
+    render_metric_card("지식 관계", f"{status_info['relation_count']:,}", "검증 완료된 엔티티 연결 수", "⌘")
 
 
 # Live pipeline and RAG quality

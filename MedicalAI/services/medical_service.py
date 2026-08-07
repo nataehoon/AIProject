@@ -7,6 +7,7 @@ from modules.dicomdir_processor import process_dicom_zip, dicom_analyze_process
 from modules.ai_processor import run_vlm_generator, run_llm_generator, embedding_api, rag_data_api
 from services.rag_service import RAGService
 from typing import Any
+from math import ceil
 import matplotlib.pyplot as plt
 import io, base64
 import json
@@ -1350,16 +1351,24 @@ class MedicalService:
                 return
 
             yield {"step": 2, "status": "의료 Knowledge Graph 생성"}
-            prompt = _create_graph_prompt(chunks, relation_types, entity_types)
+            total_documents = len(chunks)
+            total_batches = ceil(
+                total_documents / 5
+            )
 
-            print("데이터를 Graph화 합니다.")
-            message = [{"role": "user", "content": prompt}]
-            response = run_llm_generator(message, True)
+            graph_batch_results = []
+            
+            for chunk in chunks:
+                prompt = _create_graph_prompt(chunks, relation_types, entity_types)
 
-            result = ""
-            for text in response:
-                if text:
-                    result += text
+                print("데이터를 Graph화 합니다.")
+                message = [{"role": "user", "content": prompt}]
+                response = run_llm_generator(message, True)
+
+                result = ""
+                for text in response:
+                    if text:
+                        result += text
 
             yield {"step": 3, "status": "데이터 검증"}
             print("데이터를 검증합니다.")
@@ -1414,3 +1423,38 @@ class MedicalService:
         except Exception as e:
             print(f"Medical Service Error: {e}")
             traceback.print_exc()
+
+    @staticmethod
+    def get_rag_status():
+        query = """
+        SELECT
+            (
+                SELECT COUNT(DISTINCT document_id)
+                FROM graph_documents
+            ) AS paper_count,
+            (
+                SELECT COUNT(*)
+                FROM graph_entities
+            ) AS entity_count,
+            (
+                SELECT COUNT(*)
+                FROM graph_relationships
+            ) AS relation_count
+        """
+
+        result = execute_select_query(query)
+
+        if not result:
+            return {
+                "paper_count": 0,
+                "entity_count": 0,
+                "relation_count": 0
+            }
+
+        row = result[0]
+
+        return {
+            "paper_count": int(row.get("paper_count") or 0),
+            "entity_count": int(row.get("entity_count") or 0),
+            "relation_count": int(row.get("relation_count") or 0)
+        }
