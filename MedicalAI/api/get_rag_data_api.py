@@ -112,9 +112,4 @@ async def get_rag_data():
             chunk = _create_doc_chunk(row)
             chunks.append(chunk)
 
-            break
-
-        if(chunks):
-            break
-
     return chunks

@@ -44,9 +44,9 @@ CANDIDATE_TEXTS = [
     "Shoulder joint effusion",
     "Labral tear",
     "Bone marrow edema",
-    "impingement syndrome",
+    "Impingement syndrome",
     "Supraspinatus tear",
-    "Inpraspinatus tear",
+    "Infraspinatus tear",
 ]
 
 
@@ -478,7 +478,6 @@ async def get_classification(
     image_info: str = Form(...),
     images: list[UploadFile] = File(...),
 ) -> list[dict[str, Any]]:
-    print("local!!!")
     parsed_image_info = _parse_json_list(image_info, "image_info")
     metadata_by_description: dict[str, dict[str, Any]] = {}
     for item in parsed_image_info:

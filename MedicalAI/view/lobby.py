@@ -98,19 +98,61 @@ st.markdown(
         .step-state { color:var(--muted); font-size:.68rem; font-weight:600; white-space:nowrap; }
         .step-state.done { color:var(--green); }
         .step-state.running { color:var(--blue); }
-        .quality-wrap { display:grid; place-items:center; padding:.35rem 0 .85rem; }
-        .donut { display:grid; width:140px; height:140px; place-items:center; border-radius:50%; background:conic-gradient(var(--red) 0deg 26.64deg,#edf0f4 26.64deg 360deg); }
-        .donut-inner { display:flex; width:108px; height:108px; flex-direction:column; align-items:center; justify-content:center; border-radius:50%; background:white; }
-        .donut-value { color:var(--ink); font-size:1.55rem; font-weight:700; letter-spacing:-.05em; }
+        .quality-wrap { display:grid; place-items:center; padding:.5rem 0 1.1rem; }
+        .donut { display:grid; width:190px; height:190px; place-items:center; border-radius:50%; background:conic-gradient(var(--red) 0deg 26.64deg,#edf0f4 26.64deg 360deg); }
+        .donut-inner { display:flex; width:146px; height:146px; flex-direction:column; align-items:center; justify-content:center; border-radius:50%; background:white; }
+        .donut-value { color:var(--ink); font-size:1.75rem; font-weight:700; letter-spacing:-.05em; }
         .donut-label { margin-top:.15rem; color:var(--muted); font-size:.68rem; }
         .quality-grid { display:grid; grid-template-columns:1fr 1fr; gap:.58rem; margin-bottom:.85rem; }
         .quality-stat { padding:.65rem; border-radius:10px; background:#f7f9fb; }
         .quality-stat-label { color:var(--muted); font-size:.68rem; }
         .quality-stat-value { margin-top:.18rem; color:var(--ink); font-size:.9rem; font-weight:700; }
         .delta-good { color:var(--green); }
-        .action-card { min-height:106px; padding:1rem 1.1rem .18rem; border:1px solid var(--line); border-radius:15px; background:var(--surface); }
-        .action-card-title { color:var(--ink); font-size:.86rem; font-weight:700; }
-        .action-card-desc { min-height:2.25rem; margin-top:.3rem; color:var(--muted); font-size:.76rem; line-height:1.55; }
+        .quick-actions-label { margin-top:.75rem; }
+        [data-testid="stHorizontalBlock"]:has(.st-key-pipeline_status_card) {
+            align-items:stretch!important;
+        }
+        [data-testid="stColumn"]:has(.st-key-pipeline_status_card),
+        [data-testid="stColumn"]:has(.st-key-quality_metrics_card) {
+            display:flex!important; flex-direction:column!important;
+        }
+        [data-testid="stColumn"]:has(.st-key-pipeline_status_card) > div,
+        [data-testid="stColumn"]:has(.st-key-quality_metrics_card) > div {
+            flex:1 1 auto;
+        }
+        :is(.st-key-pipeline_status_card,.st-key-quality_metrics_card),
+        [data-testid="stVerticalBlockBorderWrapper"]:has(.st-key-pipeline_status_card),
+        [data-testid="stVerticalBlockBorderWrapper"]:has(.st-key-quality_metrics_card) {
+            width:100%; height:100%; min-height:440px; box-sizing:border-box;
+            border-color:var(--line)!important; border-radius:15px!important;
+            background:var(--surface)!important; box-shadow:0 2px 10px rgba(21,36,58,.035);
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button {
+            min-height:106px; padding:1rem 1.1rem!important; align-items:flex-start!important; justify-content:flex-start!important;
+            border:1px solid var(--line); border-radius:15px; background:var(--surface);
+            text-align:left; white-space:normal; transition:border-color .18s ease,box-shadow .18s ease,transform .18s ease;
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button:hover {
+            border-color:#9db4ff; background:#fff; box-shadow:0 10px 24px rgba(41,98,255,.1); transform:translateY(-3px);
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button [data-testid="stMarkdownContainer"] {
+            display:block!important; width:100%!important; margin:0!important; text-align:left!important;
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button > div {
+            display:block!important; width:100%!important; margin:0!important; text-align:left!important;
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button * {
+            text-align:left!important;
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button p {
+            width:100%; margin:0; color:var(--muted); font-size:.76rem; font-weight:400; line-height:1.55; text-align:left!important;
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry,.st-key-action_card_logs) div[data-testid="stButton"] > button strong {
+            display:block; margin-bottom:.3rem; color:var(--ink); font-size:.86rem; font-weight:700;
+        }
+        :is(.st-key-action_card_load,.st-key-action_card_retry) div[data-testid="stButton"] > button:disabled {
+            cursor:not-allowed; opacity:.58; transform:none; box-shadow:none;
+        }
         div[data-testid="stButton"] > button { width:100%; min-height:2.35rem; border:1px solid #dbe2ea; border-radius:10px; background:#fff; color:var(--ink); font-size:.875rem; font-weight:650; box-shadow:none; transition:.18s ease; }
         div[data-testid="stButton"] > button:hover { border-color:#9db4ff; color:var(--blue); transform:translateY(-1px); }
         div[data-testid="stButton"] > button[kind="primary"] { border-color:var(--blue); background:var(--blue); color:#fff; }
@@ -172,6 +214,7 @@ def render_pipeline_step(index: int, title: str, detail: str, state: str, state_
 PIPELINE_STEPS = (
     ("논문 데이터 준비", "논문 수집·정제·청킹을 API에서 한 번에 처리합니다."),
     ("의료 Knowledge Graph 생성", "논문에서 엔티티와 관계를 추출하고 구조를 검증합니다."),
+    ("데이터 검증", "생성된 Graph 데이터의 엔티티와 관계 형식을 검증합니다."),
     ("데이터 저장", "생성된 Knowledge Graph 결과를 저장 단계로 전달합니다."),
     ("오류 데이터 재검증", "오류 항목을 근거 논문과 다시 대조해 보정합니다."),
     ("최종 저장", "재검증 결과를 반영해 최종 데이터를 저장합니다."),
@@ -263,7 +306,7 @@ def append_pipeline_log(
     )
 
 def apply_pipeline_event(state: dict, event) -> None:
-    """run_rag_pipeline()이 yield한 메시지를 5개 UI 단계로 변환한다."""
+    """run_rag_pipeline()이 yield한 메시지를 6개 UI 단계로 변환한다."""
     if isinstance(event, dict):
         message = str(event.get("status") or event.get("message") or "")
         explicit_step = event.get("step")
@@ -279,11 +322,13 @@ def apply_pipeline_event(state: dict, event) -> None:
     else:
         normalized = message.lower()
         if "최종 저장" in message:
-            step = 5
+            step = 6
         elif "재검증" in message or "revalid" in normalized:
-            step = 4
-        elif "데이터 저장" in message:
+            step = 5
+        elif "데이터 검증" in message:
             step = 3
+        elif "데이터 저장" in message:
+            step = 4
         elif "graph" in normalized or "그래프" in message:
             step = 2
         elif any(keyword in message for keyword in ("논문", "수집", "정제", "청킹")):
@@ -300,7 +345,7 @@ def apply_pipeline_event(state: dict, event) -> None:
         {"started_at": monotonic(), "finished_at": None, "elapsed": 0.0},
     )
     state["current_step"] = step
-    state["progress"] = {1: 10, 2: 30, 3: 50, 4: 70, 5: 90}[step]
+    state["progress"] = {1: 10, 2: 25, 3: 40, 4: 55, 5: 75, 6: 90}[step]
     state["status_message"] = message or PIPELINE_STEPS[step - 1][0]
     append_pipeline_log(state, "INFO", state["status_message"], step)
 
@@ -523,84 +568,82 @@ with metric_cols[3]:
 
 # Live pipeline and RAG quality
 st.markdown('<div class="section-label">Live operations</div>', unsafe_allow_html=True)
-pipeline_col, quality_col = st.columns([1.75, 1], gap="large")
+pipeline_col, quality_col = st.columns([1.75, 1], gap="medium")
 with pipeline_col:
-    render_live_pipeline()
+    with st.container(border=True, key="pipeline_status_card"):
+        render_live_pipeline()
 
 with quality_col:
-    st.markdown(
-        """
-        <div class="panel-header">
-            <div>
-                <div class="panel-title">RAG 품질 지표</div>
-                <div class="panel-caption">최근 테스트 세트 기준 오답률</div>
+    with st.container(border=True, key="quality_metrics_card"):
+        st.markdown(
+            """
+            <div class="panel-header">
+                <div>
+                    <div class="panel-title">RAG 품질 지표</div>
+                    <div class="panel-caption">최근 테스트 세트 기준 오답률</div>
+                </div>
+                <div class="live-badge" style="background:#eef3ff;color:#3157bf;">LATEST RUN</div>
             </div>
-            <div class="live-badge" style="background:#eef3ff;color:#3157bf;">LATEST RUN</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f"""
-        <div class="quality-wrap">
-            <div class="donut"><div class="donut-inner">
-                <div class="donut-value">{MOCK_ERROR['error_rate']}%</div>
-                <div class="donut-label">RAG 오답률</div>
-            </div></div>
-        </div>
-        <div class="quality-grid">
-            <div class="quality-stat"><div class="quality-stat-label">테스트 문항</div><div class="quality-stat-value">{MOCK_ERROR['total_tests']:,}건</div></div>
-            <div class="quality-stat"><div class="quality-stat-label">오답 문항</div><div class="quality-stat-value">{MOCK_ERROR['wrong_answers']:,}건</div></div>
-            <div class="quality-stat"><div class="quality-stat-label">이전 대비</div><div class="quality-stat-value delta-good">↓ {abs(MOCK_ERROR['change_from_previous'])}%p</div></div>
-            <div class="quality-stat"><div class="quality-stat-label">품질 상태</div><div class="quality-stat-value" style="color:#17a673;">정상</div></div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
+            """,
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"""
+            <div class="quality-wrap">
+                <div class="donut"><div class="donut-inner">
+                    <div class="donut-value">{MOCK_ERROR['error_rate']}%</div>
+                    <div class="donut-label">RAG 오답률</div>
+                </div></div>
+            </div>
+            <div class="quality-grid">
+                <div class="quality-stat"><div class="quality-stat-label">테스트 문항</div><div class="quality-stat-value">{MOCK_ERROR['total_tests']:,}건</div></div>
+                <div class="quality-stat"><div class="quality-stat-label">오답 문항</div><div class="quality-stat-value">{MOCK_ERROR['wrong_answers']:,}건</div></div>
+                <div class="quality-stat"><div class="quality-stat-label">이전 대비</div><div class="quality-stat-value delta-good">↓ {abs(MOCK_ERROR['change_from_previous'])}%p</div></div>
+                <div class="quality-stat"><div class="quality-stat-label">품질 상태</div><div class="quality-stat-value" style="color:#17a673;">정상</div></div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 # Primary actions
-st.markdown('<div class="section-label">Quick actions</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-label quick-actions-label">Quick actions</div>', unsafe_allow_html=True)
 action_cols = st.columns(3, gap="medium")
 pipeline_state = get_rag_pipeline_state()
 is_pipeline_running = pipeline_state["state"] == "running"
 
 with action_cols[0]:
-    st.markdown(
-        '<div class="action-card"><div class="action-card-title">논문 데이터 불러오기</div><div class="action-card-desc">등록된 외부 소스에서 최신 의료 논문과 메타데이터를 수집합니다.</div></div>',
-        unsafe_allow_html=True,
-    )
-    load_button_label = "논문 데이터 처리 중..." if is_pipeline_running else "논문 데이터 불러오기"
-    if st.button(
-        load_button_label,
-        key="load_paper_data",
-        use_container_width=True,
-        disabled=is_pipeline_running,
-    ):
-        start_rag_pipeline(1)
-        st.toast("논문 데이터 파이프라인을 시작했습니다.", icon="📚")
-        st.rerun()
+    with st.container(key="action_card_load"):
+        load_card_title = "논문 데이터 처리 중..." if is_pipeline_running else "논문 데이터 불러오기"
+        load_card_label = f"**{load_card_title}**\n\n등록된 외부 소스에서 최신 의료 논문과 메타데이터를 수집합니다."
+        if st.button(
+            load_card_label,
+            key="load_paper_data",
+            use_container_width=True,
+            disabled=is_pipeline_running,
+        ):
+            start_rag_pipeline(1)
+            st.toast("논문 데이터 파이프라인을 시작했습니다.", icon="📚")
+            st.rerun()
 
 with action_cols[1]:
-    st.markdown(
-        '<div class="action-card"><div class="action-card-title">RAG 데이터화 재시도</div><div class="action-card-desc">실패하거나 보류된 데이터를 대상으로 동일한 파이프라인을 다시 실행합니다.</div></div>',
-        unsafe_allow_html=True,
-    )
-    retry_button_label = "RAG 데이터 재처리 중..." if is_pipeline_running else "RAG 데이터화 재시도"
-    if st.button(
-        retry_button_label,
-        key="retry_rag_data",
-        use_container_width=True,
-        disabled=is_pipeline_running,
-    ):
-        start_rag_pipeline(2)
-        st.toast("RAG 데이터 재처리를 시작했습니다.", icon="🔄")
-        st.rerun()
+    with st.container(key="action_card_retry"):
+        retry_card_title = "RAG 데이터 재처리 중..." if is_pipeline_running else "RAG 데이터화 재시도"
+        retry_card_label = f"**{retry_card_title}**\n\n실패하거나 보류된 데이터를 대상으로 동일한 파이프라인을 다시 실행합니다."
+        if st.button(
+            retry_card_label,
+            key="retry_rag_data",
+            use_container_width=True,
+            disabled=is_pipeline_running,
+        ):
+            start_rag_pipeline(2)
+            st.toast("RAG 데이터 재처리를 시작했습니다.", icon="🔄")
+            st.rerun()
 
 with action_cols[2]:
-    st.markdown(
-        '<div class="action-card"><div class="action-card-title">파이프라인 로그 확인</div><div class="action-card-desc">단계별 상태 이벤트와 완료·실패 기록을 확인합니다.</div></div>',
-        unsafe_allow_html=True,
-    )
-    if st.button("최근 실행 로그 보기", key="open_pipeline_logs", use_container_width=True):
-        show_pipeline_logs()
+    with st.container(key="action_card_logs"):
+        if st.button(
+            "**파이프라인 로그 확인**\n\n단계별 상태 이벤트와 완료·실패 기록을 확인합니다.",
+            key="open_pipeline_logs",
+            use_container_width=True,
+        ):
+            show_pipeline_logs()

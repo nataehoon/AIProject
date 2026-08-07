@@ -11,6 +11,150 @@ import matplotlib.pyplot as plt
 import io, base64
 import json
 import hashlib
+import traceback
+
+def _rag_validation(vlm_report: str, rag_data: str, patient_info: dict, image_data_count: int):
+    validation_prompt = f"""
+                        You are a medical evidence validator.
+
+                        You are not reviewing the original medical images.
+                        You are validating claims extracted from a VLM interpretation
+                        against retrieved GraphRAG medical evidence.
+
+                        [CASE SCOPE]
+                        - Modality: {patient_info.get("modality")}
+                        - Anatomical Region: {patient_info.get("body_part")}
+                        - Selected Slice Count: {image_data_count}
+                        - The VLM reviewed only AI-selected potentially abnormal slices.
+                        - The supplied slices do not represent the complete examination.
+
+                        [PATIENT METADATA]
+                        - Sex: {patient_info.get("sex")}
+                        - Age: {patient_info.get("age")}
+
+                        [VLM DRAFT]
+                        {vlm_report}
+
+                        [GRAPH RAG CONTEXT]
+                        {rag_data}
+
+                        [VALIDATION RULES]
+                        1. Split the VLM draft into atomic medical claims.
+
+                        2. Assign one claim type:
+                        observation, measurement, diagnosis, differential,
+                        negative_finding, recommendation, or limitation.
+
+                        3. For every claim, assess each retrieved context for:
+                        - anatomical compatibility;
+                        - modality compatibility;
+                        - pathology compatibility;
+                        - patient-context compatibility;
+                        - direct semantic relevance.
+
+                        4. Classify the evidence for each claim as:
+                        supportive, contradictory, insufficient, or irrelevant.
+
+                        5. General medical evidence cannot prove that a patient-specific
+                        visual finding is present or absent.
+
+                        6. For observation claims:
+                        - GraphRAG may correct terminology or identify logical impossibility;
+                        - GraphRAG must not invent, remove, or replace visual observations
+                            solely from general medical knowledge.
+
+                        7. For diagnosis and differential claims:
+                        - GraphRAG may support, downgrade, rephrase, or remove an
+                            interpretation when medically justified.
+
+                        8. For negative findings:
+                        - Do not infer whole-study absence from a limited set of
+                            selected slices;
+                        - downgrade unsupported negative findings to indeterminate.
+
+                        9. Every evidence-based modification must contain at least one
+                        applicable evidence ID.
+
+                        10. If evidence is irrelevant or insufficient, do not force a change.
+
+                        11. Do not generate the final medical report.
+
+                        [ALLOWED ACTIONS]
+                        - keep
+                        - rephrase
+                        - downgrade
+                        - remove
+
+                        [ALLOWED RAG EFFECTS]
+                        - none
+                        - confirmatory
+                        - corrective
+                        - mixed
+
+                        Return valid JSON only using this structure:
+
+                        {{
+                        "case_scope": {{
+                            "review_type": "limited_ai_selected_slices",
+                            "selected_slice_count": {image_data_count},
+                            "modality": "{patient_info.get("modality")}",
+                            "anatomical_region": "{patient_info.get("body_part")}"
+                        }},
+                        "claims": [
+                            {{
+                            "claim_id": "C1",
+                            "claim_type": "observation",
+                            "original_text": "",
+                            "applicable_evidence_ids": [],
+                            "evidence_assessment": "supportive",
+                            "action": "keep",
+                            "validated_text": "",
+                            "confidence_before": "low|moderate|high",
+                            "confidence_after": "low|moderate|high"
+                            }}
+                        ],
+                        "rag_summary": {{
+                            "effect": "none|confirmatory|corrective|mixed",
+                            "retrieved_context_count": 0,
+                            "applicable_context_count": 0,
+                            "used_context_ids": [],
+                            "discarded_context_ids": [],
+                            "kept_claim_count": 0,
+                            "rephrased_claim_count": 0,
+                            "downgraded_claim_count": 0,
+                            "removed_claim_count": 0
+                        }}
+                        }}
+                        """.strip()
+
+    chatMessage = [{"role": "user", "content": validation_prompt}]
+    result = run_llm_generator(chatMessage)
+
+    text = ""
+    for query in result:
+        if query:
+            text += query
+    print(f"text: {text}")
+
+    return text
+
+def _get_entity_embedding(entity: list[dict]):
+    embedding_text = []
+    for enti in entity:
+        entities = enti.get("entities")
+        for enti_info in entities:
+            item = enti_info.get("entities")
+            embedding_text.append(f"Entity: {item.get('name')}\nType: {item.get('type')}\nDescription: {item.get('description')}")
+
+    return embedding_api(embedding_text)
+
+def _get_document_embedding(document: list[dict]):
+    embedding_text = []
+    for doc in document:
+        metadata = doc.get("metadata")
+        embedding_text.append(f"Title: {metadata.get('title')}\nAbstract: {metadata.get('abstract')}\nMesh_Terms: {','.join(metadata.get('mesh_terms'))}")
+
+    return embedding_api(embedding_text)
 
 def _vlm_analyze(image_data_info: list[dict[str, Any]]):
     image_info_lines = []
@@ -30,29 +174,153 @@ def _vlm_analyze(image_data_info: list[dict[str, Any]]):
         del data_info["image"]["data"]
 
     image_info = "\n".join(image_info_lines)
-    print(f"image_info: {image_info}")
 
     vlm_prompt = f"""
-                The image-only assessment below was produced without access to AI candidate labels.
+                You are a medical vision-language model reviewing a limited set
+                of AI-selected shoulder MRI slices.
 
-                Image-only assessment:
+                Your role is to extract patient-specific visual observations from
+                the supplied images and produce a preliminary image-derived
+                interpretation for downstream GraphRAG validation.
+
+                You are not generating the final medical report.
+
+                [REVIEW SCOPE]
+                - Only {len(image_batches)} selected MRI slices are provided.
+                - The supplied slices were selected by upstream AI models as
+                potentially abnormal.
+                - They do not represent the complete MRI examination.
+                - Findings absent from these slices must not be considered absent
+                from the complete study.
+                - Do not describe the complete examination as normal.
+                - Do not estimate overall disease extent from noncontiguous
+                selected slices.
+
+                [IMAGE REFERENCES]
                 {image_info}
 
-                Unverified AI candidate metadata:
+                [UNVERIFIED CANDIDATE METADATA]
                 {json.dumps(image_data_info, indent=2, ensure_ascii=False)}
 
-                The AI metadata contains hypotheses, not confirmed diagnoses.
-                Do not affirm a candidate solely because it appears in the metadata.
-                Classify each candidate as supported, not supported, or indeterminate based
-                on the image-only assessment.
+                [METADATA SAFETY RULES]
+                1. Candidate labels, classification scores, bounding boxes,
+                segmentation masks, and IoU scores are unverified technical
+                outputs from upstream AI models.
 
-                If there is disagreement, prefer the image-only assessment and mark the
-                candidate as unconfirmed.
+                2. Perform an independent visual assessment of every supplied image
+                before considering the candidate metadata.
 
-                Produce a concise preliminary report with Findings, Impression, and Limitations.
-                """
+                3. Do not confirm a candidate solely because it is:
+                - listed as the highest-ranked classification;
+                - associated with a detection box;
+                - associated with a segmentation mask;
+                - associated with a high IoU score.
+
+                4. Near-uniform classification probabilities provide no meaningful
+                diagnostic evidence and must not influence the visual assessment.
+
+                5. A large or nearly full-image bounding box or segmentation mask
+                must be treated as non-localizing and unreliable.
+
+                6. Segmentation IoU represents technical mask confidence and does not
+                represent diagnostic confidence.
+
+                7. If visual evidence is insufficient, classify the candidate as
+                indeterminate rather than forcing a positive or negative result.
+
+                [IMAGE-GROUNDED REVIEW RULES]
+                1. Describe only features that are directly visible on the supplied
+                slices.
+
+                2. For every observation, specify:
+                - image identifier;
+                - anatomical structure, when visible;
+                - direct visual feature;
+                - confidence level.
+
+                3. Separate direct observations from diagnostic interpretation.
+
+                4. Do not infer unsupported:
+                - laterality;
+                - tear grade;
+                - partial-thickness or full-thickness status;
+                - tendon retraction;
+                - muscle atrophy;
+                - chronicity;
+                - lesion size;
+                - whole-study absence.
+
+                5. For every supplied candidate, assign exactly one status:
+                - supported;
+                - not_supported;
+                - indeterminate.
+
+                6. Use "not_supported" only when the supplied image provides adequate
+                visualization and contains evidence inconsistent with the candidate.
+
+                7. Use "indeterminate" when:
+                - the structure is incompletely visualized;
+                - image quality is insufficient;
+                - only isolated or noncontiguous slices are supplied;
+                - the finding requires additional planes or sequences;
+                - the distinction cannot be established from the supplied images.
+
+                8. Do not provide treatment recommendations.
+
+                [OUTPUT REQUIREMENTS]
+                Return valid JSON only.
+
+                {{
+                "review_scope": {{
+                    "anatomical_region": "shoulder",
+                    "modality": "MRI",
+                    "selected_slice_count": {len(image_batches)},
+                    "complete_study_reviewed": false
+                }},
+                "image_findings": [
+                    {{
+                    "image_id": "image 1",
+                    "sequence": "",
+                    "slice_number": null,
+                    "image_quality": "adequate|limited|nondiagnostic",
+                    "observations": [
+                        {{
+                        "anatomical_structure": "",
+                        "visual_feature": "",
+                        "confidence": "low|moderate|high"
+                        }}
+                    ]
+                    }}
+                ],
+                "candidate_assessments": [
+                    {{
+                    "candidate": "",
+                    "related_image_ids": [],
+                    "status": "supported|not_supported|indeterminate",
+                    "supporting_observations": [],
+                    "contradicting_observations": [],
+                    "confidence": "low|moderate|high"
+                    }}
+                ],
+                "preliminary_impression": [
+                    {{
+                    "statement": "",
+                    "basis_image_ids": [],
+                    "confidence": "low|moderate|high"
+                    }}
+                ],
+                "limitations": [],
+                "retrieval_concepts": [
+                    {{
+                    "anatomy": "",
+                    "imaging_finding": "",
+                    "candidate_pathology": "",
+                    "modality": "MRI"
+                    }}
+                ]
+                }}
+                """.strip()
     print(f"vlm_prompt: {vlm_prompt}")
-
     chatMessage = [{"role": "user", "content": vlm_prompt, "images": image_batches}]
     vlm_response = run_vlm_generator(chatMessage)
     # vlm_response = run_openai_vlm_generator(chatMessage)
@@ -62,87 +330,6 @@ def _vlm_analyze(image_data_info: list[dict[str, Any]]):
         result_text += chunk
 
     return result_text
-
-def _find_body_part(total_slices: int, target_modality: str, pixel_buffers):
-    if total_slices > 5:
-        if target_modality == "MR":
-            target_indices = [int(total_slices * fraction) for fraction in [0.2, 0.4, 0.6, 0.8, 1.0]]
-        else:
-            target_indices = [int(total_slices * fraction) for fraction in [0.2, 0.4, 0.6, 0.8]]
-    else:
-        target_indices = list(range(total_slices))
-
-    images_payload_array = []
-    description = ""
-    for slice_idx in target_indices:
-        try:
-            safe_idx = min(slice_idx, total_slices -1)
-            matrix_np = pixel_buffers[target_modality][safe_idx]
-
-            if isinstance(matrix_np, (int, float)) or matrix_np is None:
-                print(f"[{target_modality}] 슬라이스 {safe_idx}번 데이터 유효성 실효: 스칼라 타입이 발견되어 스킵합니다.")
-                continue
-
-            plt.figure(figsize=[8, 8])
-            plt.imshow(matrix_np, cmap=plt.cm.bone)
-            plt.axis('off')
-
-            memory_stream = io.BytesIO()
-
-            plt.savefig(memory_stream, format='png', bbox_inches='tight', dpi=100)
-            plt.close()
-
-            base64_encoded = base64.b64encode(memory_stream.getvalue()).decode('utf-8')
-            images_payload_array.append(base64_encoded)
-
-            if target_modality == "CR":
-                description += "This is a general X-ray (CR) view. Please evaluate the overall skeletal alignment and check for signs of dislocation."
-            elif target_modality == "MR":
-                description += f"This is a specific cross-sectional layer ({slice_idx}/{total_slices}) from the MRI volume. Please cross-analyze the condition of the rotator cuff tendons."
-        except Exception as e:
-            print(f"[target_modality] 슬라이스 {slice_idx} 랜더링 예외 발생: {e}")
-            if 'plt' in locals() or 'plt' in globals():
-                plt.close()
-
-    if images_payload_array:
-        vlm_prompt = """Role & Context
-                        You are an expert clinical image classifier. Your sole task is to analyze the provided sequential anatomical slice images and accurately classify which joint or region of the extremities/axial skeleton is being imaged.
-
-                        Classification Target (body_part)
-                        Classify the scan into exactly one of the following uppercase categories:
-
-                        SHOULDER (Look for the humeral head, glenoid cavity, clavicle, or acromion)
-
-                        KNEE (Look for the femur, tibia, patella, meniscus, or cruciate ligaments)
-
-                        HIP (Look for the femoral head, acetabulum, or pelvis)
-
-                        ANKLE (Look for the talus, tibia, fibula, or achilles tendon)
-
-                        WRIST (Look for the radius, ulna, carpal bones, or TFCC)
-
-                        SPINE (Look for vertebrae, intervertebral discs, spinal cord, or vertebral canal)
-
-                        UNKOWN (Use this if the anatomy does not clearly belong to any of the categories above)
-
-                        Strict Formatting & Output Rules
-                        Output ONLY the classification category string (e.g., SHOULDER, SPINE, etc.).
-
-                        Do NOT include JSON formatting, markdown code blocks, explanation, or any extra text. Your entire response must consist of exactly one word from the target list.
-
-                        Input Data
-                        A representative sample of sequential slice images from the scan.
-                        """.strip()
-
-        chatMessage = [{"role": "user", "content": vlm_prompt, "images": images_payload_array}]
-        vlm_response = run_vlm_generator(chatMessage)
-
-        body_part = ""
-        for chunk in vlm_response:
-            if chunk:
-                body_part += chunk
-
-        return body_part
 
 def _vlm_detail_research(total_slices: int, target_modality: str, body_part: str, pixel_buffers):
     batch_size = 20
@@ -231,7 +418,7 @@ def _vlm_detail_research(total_slices: int, target_modality: str, body_part: str
         print(f"vlm_text: {vlm_text}")
         yield vlm_text
 
-def _get_rag_data(vlm_report:str):
+def _get_rag_data(vlm_report: str, patient_info: dict):
     query_prompt = """You are generating a retrieval query for a medical knowledge base.
 
                     Given the structured imaging findings,
@@ -246,17 +433,14 @@ def _get_rag_data(vlm_report:str):
     queryMessage = [{"role": "system", "content": query_prompt}, {"role": "user", "content": vlm_report}]
     query_result = run_llm_generator(queryMessage)
 
-    query_text = ""
+    query_text = f"[patient info]\n{json.dumps(patient_info)}\n[description]\n"
     for query in query_result:
         if query:
             query_text += query
     print(f"query_text: {query_text}")
-    query_list = []
-    query_list.append(query_text)
-    v_data = embedding_api(query_list)[0]
+    v_data = embedding_api([query_text])[0]
 
-    sources = ["qa", "paper"]
-    return RAGService.get_rag_data(v_data, sources)
+    return RAGService.get_rag_data(v_data)
 
 def _create_graph_prompt(chunks: list[dict], relation_types: list[str], entity_types: list[str]) -> str:
     chunk_blocks = []
@@ -789,15 +973,17 @@ class MedicalService:
 
     @staticmethod
     def save_document(chunks: list[dict]):
+        embedded_text = _get_document_embedding(chunks)
+
         queries_params: list[tuple[str, tuple]] = []
-        for chunk in chunks:
-            query = "INSERT INTO graph_documents(document_id, chunk_id, chunk_index, title, abstract, content, journal, publication_year, mesh_terms, source_url)" \
-            "VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT(document_id) DO NOTHING;"
+        for chunk, embed in zip(chunks, embedded_text):
+            query = "INSERT INTO graph_documents(document_id, chunk_id, chunk_index, title, abstract, content, journal, publication_year, mesh_terms, source_url, embedding, embedded_at)" \
+            "VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT(document_id) DO NOTHING;"
             metadata = chunk.get("metadata")
             content = chunk.get("content")
             param = (chunk.get("document_id"), chunk.get("chunk_id"), chunk.get("chunk_index"), metadata.get("title"), metadata.get("abstract"), 
                      content, metadata.get("journal"), int(metadata.get("year")) if metadata.get("year") else None, 
-                     json.dumps(metadata.get("mesh_terms", [])), metadata.get("source_url"))
+                     json.dumps(metadata.get("mesh_terms", [])), metadata.get("source_url"), embed, datetime.now(UTC))
 
             queries_params.append((query, param))
 
@@ -857,8 +1043,8 @@ class MedicalService:
                 WHERE document_id = %s
                 """
 
-        entity_query = """INSERT INTO graph_entities(job_id, entity_index, name, entity_type, description, status, original_data)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        entity_query = """INSERT INTO graph_entities(job_id, entity_index, name, entity_type, description, status, original_data, embedding, embedded_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                             ON CONFLICT (job_id, entity_index)
                             DO UPDATE SET 
                                 name = EXCLUDED.name,
@@ -890,6 +1076,7 @@ class MedicalService:
         entity_params = []
         relationship_params = []
         try:
+            embedded_text = _get_entity_embedding(rag_data)
             for chunk, rag in zip(chunks, rag_data):
                 job_info = chunk.get("job_info")
                 params.append((job_info.get("status"), 
@@ -902,7 +1089,8 @@ class MedicalService:
                                 chunk.get("document_id")))
 
                 entity_list = rag.get("entities", [])
-                for entity in entity_list:
+                print(len(entity_list))
+                for entity, embed in zip(entity_list, embedded_text):
                     index = entity.get("entity_index")
                     item = entity.get("entities")
                     entity_params.append((job_info.get("job_id"), 
@@ -911,14 +1099,17 @@ class MedicalService:
                                         item.get("type"), 
                                         item.get("description"), 
                                         entity.get("status"), 
-                                        json.dumps(item)))
+                                        json.dumps(item),
+                                        embed,
+                                        datetime.now(UTC)))
             
             
             execute_non_query_many(query, params)
             entity_info = execute_non_query_returning(entity_query, entity_params)
         except Exception as e:
             print(f"e: {e}")
-        
+
+        print()
         try:
             for chunk, rag in zip(chunks, rag_data):
                 job_info = chunk.get("job_info")
@@ -940,53 +1131,56 @@ class MedicalService:
 
     @staticmethod
     def get_document():
-        query = """SELECT
-                        A.document_id,
-                        A.chunk_id,
-                        A.chunk_index,
-                        A.title,
-                        A.abstract,
-                        A.content,
-                        A.journal,
-                        A.publication_year,
-                        A.mesh_terms,
-                        A.source_url,
+        try:
+            query = """SELECT
+                            A.document_id,
+                            A.chunk_id,
+                            A.chunk_index,
+                            A.title,
+                            A.abstract,
+                            A.content,
+                            A.journal,
+                            A.publication_year,
+                            A.mesh_terms,
+                            A.source_url,
 
-                        B.job_id,
-                        B.status,
-                        B.extraction_attempt_count,
-                        B.repair_attempt_count,
-                        B.last_error 
-                    FROM graph_documents A JOIN graph_document_jobs B 
-                    ON A.document_id = B.document_id 
-                    WHERE B.status = 'PENDING'
-                """
-        document_info = execute_select_query(query)
+                            B.job_id,
+                            B.status,
+                            B.extraction_attempt_count,
+                            B.repair_attempt_count,
+                            B.last_error 
+                        FROM graph_documents A JOIN graph_document_jobs B 
+                        ON A.document_id = B.document_id 
+                        WHERE B.status = 'PENDING'
+                    """
+            document_info = execute_select_query(query)
 
-        chunks: list[dict] = []
-        for doc in document_info:
-            chunks.append({
-                "chunk_id": doc.get("chunk_id"),
-                "document_id": doc.get("document_id"),
-                "chunk_index": doc.get("chunk_index"),
-                "content": doc.get("content"),
-                "metadata": {
-                    "pmid": doc.get("document_id"),
-                    "title": doc.get("title"),
-                    "abstract": doc.get("abstract"),
-                    "journal": doc.get("journal"),
-                    "year": doc.get("publication_year"),
-                    "mesh_terms": doc.get("mesh_terms"),
-                    "source_url": doc.get("source_url")
-                },
-                "job_info": {
-                    "job_id": doc.get("job_id"),
-                    "status": doc.get("status"),
-                    "extraction_attempt_count": int(doc.get("extraction_attempt_count")),
-                    "repair_attempt_count": int(doc.get("repair_attempt_count")),
-                    "last_error": doc.get("last_error")
-                }
-            })
+            chunks: list[dict] = []
+            for doc in document_info:
+                chunks.append({
+                    "chunk_id": doc.get("chunk_id"),
+                    "document_id": doc.get("document_id"),
+                    "chunk_index": doc.get("chunk_index"),
+                    "content": doc.get("content"),
+                    "metadata": {
+                        "pmid": doc.get("document_id"),
+                        "title": doc.get("title"),
+                        "abstract": doc.get("abstract"),
+                        "journal": doc.get("journal"),
+                        "year": doc.get("publication_year"),
+                        "mesh_terms": doc.get("mesh_terms"),
+                        "source_url": doc.get("source_url")
+                    },
+                    "job_info": {
+                        "job_id": doc.get("job_id"),
+                        "status": doc.get("status"),
+                        "extraction_attempt_count": int(doc.get("extraction_attempt_count")),
+                        "repair_attempt_count": int(doc.get("repair_attempt_count")),
+                        "last_error": doc.get("last_error")
+                    }
+                })
+        except Exception as e:
+            print("DB Select 에러: {e}")
 
         return chunks
 
@@ -1025,13 +1219,15 @@ class MedicalService:
 
         yield {"status": "DICOM파일의 분석을 시작합니다..."}
         image_data_info = dicom_analyze_process(uploaded_file)
-        patientsex = image_data_info[0].get("patientsex")
-        patientage = image_data_info[0].get("patientage")
-        modality = image_data_info[0].get("modality")
-        body_part = image_data_info[0].get("body_part")
+        patient_info = {
+            "sex": image_data_info[0].get("patientsex"),
+            "age": image_data_info[0].get("patientage"),
+            "modality": image_data_info[0].get("modality"),
+            "body_part": image_data_info[0].get("body_part")
+        }
 
-        medi_info.modality = modality
-        medi_info.body_part = body_part
+        medi_info.modality = patient_info.get("modality")
+        medi_info.body_part = patient_info.get("body_part")
         yield {"status": "DICOM파일 분석을 완료하였습니다..."}
 
         yield {"status": f"{len(image_data_info)}장의 이미지를 분석합니다..."}
@@ -1040,29 +1236,64 @@ class MedicalService:
         yield {"status": "이미지를 분석이 끝났습니다..."}
 
         yield {"status": "분석 데이터의 재검증을 위한 데이터를 조회 합니다..."}
-        rag_data = _get_rag_data(vlm_report)
+        rag_data = _get_rag_data(vlm_report, patient_info)
 
+        print(f"rag_data: {rag_data}")
+        print(f"patientage: {patient_info.get("age")}")
+        
         yield {"status": "재검증을 위한 데이터와 분석 데이터를 LLM에게 전송합니다..."}
-        verification_prompt = f"""
-                            You are a Senior Radiologist and a Medical Report Validation AI.\n
-                            Your primary mission is to verify the [VLM Draft Interpretation] against the provided [Medical Guideline Reference Standard].\n\n
-                            [RAG CONTEXT VALIDATION DIRECTIVE]:\n
-                            - Carefully assess the semantic correlation between the [VLM Draft Interpretation] and the [Medical Guideline Reference Standard].\n
-                            - IF the provided Guideline is irrelevant, inapplicable, or mismatches the anatomical site/pathology of the patient's case, you MUST COMPLETELY DISCARD the Guideline.\n
-                            - Never let irrelevant guidelines alter, distort, or corrupt the accurate findings of the initial VLM draft interpretation. Depend solely on the verified imaging findings if a mismatch occurs.\n\n
-                            [Medical Guideline Reference Standard]\n
-                            {rag_data}\n\n
-                            [Patient Metadata]\n
-                            - Patient Sex: {patientsex} | Patient Age: {patientage}\n\n
-                            [VLM Draft Interpretation]\n
-                            {vlm_report}\n\n
-                            [Action Guidelines]\n
-                            1. If the draft deviates from the reference standard, contains medical distortions (hallucinations), or shows logical contradictions, correct them strictly based on the reference standard.\n
-                            2. Filter out any fictional disease names or diagnoses not explicitly stated in the reference standard that are based on excessive speculation.\n
-                            3. The final output must be formatted as a structured 'Final Comprehensive Medical Report' including the patient metadata.\n
-                            4. Exclude all validation processes, justifications, or introductory remarks. Output ONLY the body of the 'Final Medical Report'.
-                            """.strip()
+        validation_result = _rag_validation(vlm_report, rag_data, patient_info, len(image_data_info))
 
+        verification_prompt = f"""
+                            You are a Senior Radiologist writing a final report from
+                            a previously validated set of imaging claims.
+
+                            [VALIDATED CASE DATA]
+                            {json.dumps(validation_result, ensure_ascii=False, indent=2)}
+
+                            [PATIENT METADATA]
+                            - Sex: {patient_info.get("sex")}
+                            - Age: {patient_info.get("age")}
+                            - Modality: {patient_info.get("modality")}
+                            - Anatomical Region: {patient_info.get("body_part")}
+
+                            [RULES]
+                            1. Use only claims whose action is keep, rephrase, or downgrade.
+                            2. Never use claims whose action is remove.
+                            3. Use the validated_text field instead of original_text.
+                            4. Do not introduce new imaging observations.
+                            5. Do not claim that unreviewed portions of the examination are normal.
+                            6. Preserve uncertainty from confidence_after.
+                            7. Do not mention GraphRAG, evidence IDs, or validation processing.
+
+                            Return only:
+
+                            Final Medical Report
+
+                            Patient and Exam
+                            - Age:
+                            - Sex:
+                            - Modality:
+                            - Anatomical Region:
+                            - Review Scope: Limited AI-selected slices
+
+                            Findings
+                            - Describe only patient-specific observations supported by the VLM draft.
+                            - Correct terminology and logical inconsistencies where necessary.
+                            - Clearly qualify uncertain observations.
+
+                            Impression
+                            - Provide the most likely evidence-consistent interpretation.
+                            - Include a focused differential only when supported by the findings
+                            or relevant GraphRAG evidence.
+                            - Do not claim whole-study exclusion based on selected slices.
+
+                            Limitations
+                            - State that the report is based on a limited set of AI-selected slices
+                            and does not replace review of the complete DICOM series.
+                            """.strip()
+        
+        yield {"status": "최종 분석 리포트를 생성중 입니다..."}
         chatMessage = [{"role": "user", "content": verification_prompt}]
 
         llm_result = run_llm_generator(chatMessage)
@@ -1078,179 +1309,108 @@ class MedicalService:
             yield {"status": "성공적으로 분석 내용을 저장 하였습니다."}
 
     @staticmethod
-    def dicom_file_process(uploaded_file, user_id:str):
-        medi_info = Mediinfo()
-        medi_info.file_name = uploaded_file.name
-        medi_info.member_id = user_id
-
-        yield {"status": "DICOM파일의 분석을 시작합니다..."}
-        dicom_info = process_dicom_zip(uploaded_file)
-        if dicom_info["success"]:
-            yield {"status": "DICOM 분석을 완료 하였습니다..."}
-            pixel_buffers = dicom_info.get("pixel_buffer")
-            body_part = dicom_info.get("body_part")
-
-            medi_info.modality = ",".join(pixel_buffers)
-            medi_info.body_part = body_part
-
-            yield {"status": "파일 전처리를 시작합니다..."}
-            vlm_report = ""
-            for target_modality in pixel_buffers:
-                total_slices = len(pixel_buffers[target_modality])
-
-                if total_slices == 0:
-                    raise ValueError("전송받은 픽셀 버퍼 내에 슬라이스가 존재하지 않습니다.")
-
-                if body_part == "UNKNOWN":
-                    yield {"status": "문서 안에 환부 정보가 없어 환부 정보를 추론 합니다..."}
-                    body_part = _find_body_part(total_slices, target_modality, pixel_buffers)
-                    medi_info.body_part = body_part
-                    print(f"body_part: {body_part}")
-
-                for chunk in _vlm_detail_research(total_slices, target_modality, body_part, pixel_buffers):
-                    if isinstance(chunk, dict):
-                        yield chunk
-                    else:
-                        vlm_report += chunk
-
-            print(f"vlm_report: {vlm_report}")
-            yield {"status": "판독 데이터의 재검증 데이터를 조회 합니다..."}
-            rag_data = _get_rag_data(vlm_report)
-
-            yield {"status": "재검증을 위한 데이터와 분석 데이터를 LLM에게 전송합니다..."}
-            verification_prompt = f"""
-                                You are a Senior Radiologist and a Medical Report Validation AI.\n
-                                Your primary mission is to verify the [VLM Draft Interpretation] against the provided [Medical Guideline Reference Standard].\n\n
-                                [RAG CONTEXT VALIDATION DIRECTIVE]:\n
-                                - Carefully assess the semantic correlation between the [VLM Draft Interpretation] and the [Medical Guideline Reference Standard].\n
-                                - IF the provided Guideline is irrelevant, inapplicable, or mismatches the anatomical site/pathology of the patient's case, you MUST COMPLETELY DISCARD the Guideline.\n
-                                - Never let irrelevant guidelines alter, distort, or corrupt the accurate findings of the initial VLM draft interpretation. Depend solely on the verified imaging findings if a mismatch occurs.\n\n
-                                [Medical Guideline Reference Standard]\n
-                                {rag_data}\n\n
-                                [Patient Metadata]\n
-                                - Patient Name: {dicom_info['patient_name']} | ID: {dicom_info['patient_id']}\n\n
-                                [VLM Draft Interpretation]\n
-                                {vlm_report}\n\n
-                                [Action Guidelines]\n
-                                1. If the draft deviates from the reference standard, contains medical distortions (hallucinations), or shows logical contradictions, correct them strictly based on the reference standard.\n
-                                2. Filter out any fictional disease names or diagnoses not explicitly stated in the reference standard that are based on excessive speculation.\n
-                                3. The final output must be formatted as a structured 'Final Comprehensive Medical Report' including the patient metadata.\n
-                                4. Exclude all validation processes, justifications, or introductory remarks. Output ONLY the body of the 'Final Medical Report'.
-                                """.strip()
-
-            chatMessage = [{"role": "user", "content": verification_prompt}]
-
-            llm_result = run_llm_generator(chatMessage)
-
-            llm_text = ""
-            for chunk in llm_result:
-                if chunk:
-                    llm_text += chunk
-
-            medi_info.analyzed_text = llm_text
-            save_result = MedicalService.save_my_mediinfo(medi_info)
-            if save_result:
-                yield {"status": "성공적으로 분석 내용을 저장 하였습니다."}
-        else:
-            yield {"status": f"실패하였습니다. {dicom_info["error"]}"}
-
-    @staticmethod
     def run_rag_pipeline(type: str):
-        entity_types = [
-                "DISEASE",
-                "SYMPTOM",
-                "ANATOMY",
-                "IMAGING_MODALITY",
-                "IMAGING_FINDING",
-                "CLINICAL_FINDING",
-                "PROCEDURE",
-                "TREATMENT",
-                "PATIENT_CHARACTERISTIC",
-            ]
-        relation_types = [
-                "CAUSES",
-                "LOCATED_IN",
-                "DETECTED",
-                "SHOWS_FINDING",
-                "TREATED",
-                "DIAGNOSED",
-                "IS_A",
-                "PRESENTS_WITH",
-                "UNDERGOES",
-                "RECEIVES",
-                "CONFIRMS"
-            ]
+        try:
+            entity_types = [
+                    "DISEASE",
+                    "SYMPTOM",
+                    "ANATOMY",
+                    "IMAGING_MODALITY",
+                    "IMAGING_FINDING",
+                    "CLINICAL_FINDING",
+                    "PROCEDURE",
+                    "TREATMENT",
+                    "PATIENT_CHARACTERISTIC",
+                ]
+            relation_types = [
+                    "CAUSES",
+                    "LOCATED_IN",
+                    "DETECTED",
+                    "SHOWS_FINDING",
+                    "TREATED",
+                    "DIAGNOSED",
+                    "IS_A",
+                    "PRESENTS_WITH",
+                    "UNDERGOES",
+                    "RECEIVES",
+                    "CONFIRMS"
+                ]
 
-        yield {"step": 1, "status": "논문 데이터 준비"}
-        if type == 1:
-            print("논문 데이터를 다운로드 합니다.")
-            chunks = rag_data_api()
-            MedicalService.save_document(chunks)
-        else:
-            print("논문 데이터 다운로드를 생략합니다.")
+            yield {"step": 1, "status": "논문 데이터 준비"}
+            if type == 1:
+                print("논문 데이터를 다운로드 합니다.")
+                chunks = rag_data_api()
+                MedicalService.save_document(chunks)
+            else:
+                print("논문 데이터 다운로드를 생략합니다.")
 
-        chunks = MedicalService.get_document()
-    
-        yield {"step": 2, "status": "의료 Knowledge Graph 생성"}
-        prompt = _create_graph_prompt(chunks, relation_types, entity_types)
+            chunks = MedicalService.get_document()
 
-        print("데이터를 Graph화 합니다.")
-        message = [{"role": "user", "content": prompt}]
-        response = run_llm_generator(message, True)
-        yield {"step": 3, "status": "데이터 저장"}
+            if not chunks:
+                return
 
-        result = ""
-        for text in response:
-            if text:
-                result += text
+            yield {"step": 2, "status": "의료 Knowledge Graph 생성"}
+            prompt = _create_graph_prompt(chunks, relation_types, entity_types)
 
-        print("데이터를 검증합니다.")
-        valid_items, error_items = _validate_graph_result(result, relation_types, entity_types)
+            print("데이터를 Graph화 합니다.")
+            message = [{"role": "user", "content": prompt}]
+            response = run_llm_generator(message, True)
 
-        if valid_items:
-            save_data = []
-            for valid_item in valid_items:
-                item = next(chunk for chunk in chunks if chunk.get("chunk_id") == valid_item.get("chunk_id"))
-                job_info = item.get("job_info")
-                job_info["status"] = "COMPLETED"
-                job_info["extraction_attempt_count"] += 1
-
-                save_data.append(item)
-
-            print("db저장 시작")
-            MedicalService.save_rag_data(save_data, valid_items)
-            print("db저장 완료")
-        
-        print("Graph화 완료.")
-        return 
-        if error_items:
-            yield {"step": 4, "status": "오류 데이터 재검증"}
-            print("Graph화가 잘못된 데이터를 재검증 합니다.")
-            revalidation_items = []
-            for error_item in error_items:
-                content = next(chunk for chunk in chunks if chunk.get("chunk_id") == error_item.get("chunk_id"))
-                job_info = item.get("job_info")
-                job_info["extraction_attempt_count"] += 1
-                job_info["repair_attempt_count"] += 1
-
-                revalidation_items.append({
-                    "chunk_id": content.get("chunk_id"),
-                    "metadata_content": content.get("content"),
-                    "revalidation_data": f"[Extracted Graph]\n{error_item.get("entities")} - error entitiy items\n{error_item.get("entity_errors")}\n\n- error relationship items\n{error_item.get("relationship_errors")}"
-                })
-
-        if revalidation_items:
-            revalidation_prompt = _revalidation_graph_prompt(revalidation_items, relation_types)
-            reval_message = [{"role": "user", "content": revalidation_prompt}]
-            reval_response = run_llm_generator(reval_message, True)
-
-            reval_result = ""
-            for text in reval_response:
+            result = ""
+            for text in response:
                 if text:
-                    reval_result += text
+                    result += text
 
+            yield {"step": 3, "status": "데이터 검증"}
+            print("데이터를 검증합니다.")
+            valid_items, error_items = _validate_graph_result(result, relation_types, entity_types)
+
+            if valid_items:
+                save_data = []
+                for valid_item in valid_items:
+                    item = next(chunk for chunk in chunks if chunk.get("chunk_id") == valid_item.get("chunk_id"))
+                    job_info = item.get("job_info")
+                    job_info["status"] = "COMPLETED"
+                    job_info["extraction_attempt_count"] += 1
+
+                    save_data.append(item)
+
+                yield {"step": 4, "status": "데이터 저장"}
+                MedicalService.save_rag_data(save_data, valid_items)
             
+            print("Graph화 완료.")
+            return 
+            if error_items:
+                yield {"step": 5, "status": "오류 데이터 재검증"}
+                print("Graph화가 잘못된 데이터를 재검증 합니다.")
+                revalidation_items = []
+                for error_item in error_items:
+                    content = next(chunk for chunk in chunks if chunk.get("chunk_id") == error_item.get("chunk_id"))
+                    job_info = item.get("job_info")
+                    job_info["extraction_attempt_count"] += 1
+                    job_info["repair_attempt_count"] += 1
 
-        print(reval_result)
-        print(f"chunks: {chunks}")
-        yield {"step": 5, "status": "최종 저장"}
+                    revalidation_items.append({
+                        "chunk_id": content.get("chunk_id"),
+                        "metadata_content": content.get("content"),
+                        "revalidation_data": f"[Extracted Graph]\n{error_item.get("entities")} - error entitiy items\n{error_item.get("entity_errors")}\n\n- error relationship items\n{error_item.get("relationship_errors")}"
+                    })
+
+            if revalidation_items:
+                revalidation_prompt = _revalidation_graph_prompt(revalidation_items, relation_types)
+                reval_message = [{"role": "user", "content": revalidation_prompt}]
+                reval_response = run_llm_generator(reval_message, True)
+
+                reval_result = ""
+                for text in reval_response:
+                    if text:
+                        reval_result += text
+
+                
+
+            print(reval_result)
+            print(f"chunks: {chunks}")
+            yield {"step": 6, "status": "최종 저장"}
+        except Exception as e:
+            print(f"Medical Service Error: {e}")
+            traceback.print_exc()
