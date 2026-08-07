@@ -4,7 +4,7 @@
 
 ### DICOM MRI를 구조화된 근거와 함께 해석하는 멀티모달 의료 AI 파이프라인
 
-**DICOM 전처리 · Vision AI Cascade · VLM 판독 · RAG 검증 · 의료 데이터 기반 Chat**
+**DICOM 전처리 · Vision AI Cascade · VLM 판독 · GraphRAG 검증 · 의료 데이터 기반 Chat**
 
 <br />
 
@@ -17,7 +17,21 @@
 
 </div>
 
-> MedicalAI는 DICOM MRI에서 이상 가능성이 있는 슬라이스를 선별하고 병변 후보를 탐지·분할한 뒤, VLM 판독 초안을 의료 Q&A와 논문 기반 RAG로 재검증하는 연구용 프로토타입입니다.
+> MedicalAI는 DICOM MRI에서 이상 가능성이 있는 슬라이스를 선별하고 병변 후보를 탐지·분할한 뒤, VLM 판독 초안을 PubMed 논문 기반 GraphRAG로 재검증하는 연구용 프로토타입입니다.
+
+## 목차
+
+- [프로젝트 한눈에 보기](#프로젝트-한눈에-보기)
+- [System Architecture](#system-architecture)
+- [핵심 파이프라인 1 — MRI 분석](#핵심-파이프라인-1--mri-분석)
+- [핵심 파이프라인 2 — Router 기반 의료 채팅](#핵심-파이프라인-2--router-기반-의료-채팅)
+- [GraphRAG 데이터 아키텍처](#graphrag-데이터-아키텍처)
+- [기술 스택](#기술-스택)
+- [프로젝트 구조](#프로젝트-구조)
+- [Practice 실습](#practice-실습)
+- [실행 방법](#실행-방법)
+- [구현 상태와 기술적 한계](#구현-상태와-기술적-한계)
+- [의료 데이터 주의사항](#의료-데이터-주의사항)
 
 ---
 
@@ -32,9 +46,10 @@ MedicalAI는 이 문제를 하나의 거대한 모델에 맡기지 않고 역할
 | 전체 MRI 볼륨의 높은 추론 비용 | BiomedCLIP으로 의미 있는 슬라이스 우선 선별 | 후속 모델의 입력 범위 축소 |
 | 생성형 모델만으로 병변 위치를 특정하기 어려움 | Grounding DINO 탐지 → MedSAM 분할 | 좌표와 마스크를 보조 근거로 제공 |
 | 제한된 GPU 메모리 | 요청 단계마다 모델을 하나만 적재하고 즉시 해제 | 단일 GPU에서도 3단계 비전 파이프라인 운용 |
-| VLM 판독의 환각 가능성 | 판독문을 검색 질의로 재작성한 뒤 pgvector RAG 수행 | 의료 Q&A·논문과 비교 가능한 검증 문맥 확보 |
-| 지식 데이터 갱신 중 서비스 검색 품질 변동 | staging / production 분리와 활성 버전 관리 | 수집 시점과 서비스 반영 시점 분리 |
-| 모든 채팅 질문에 동일한 RAG 비용 발생 | Router LLM으로 검색 여부·소스·신체 부위 결정 | 질문 의도에 맞는 조건부 검색 |
+| VLM 판독의 환각 가능성 | 판독문을 검색 질의로 재작성한 뒤 PubMed GraphRAG 수행 | 논문·의료 엔티티·관계와 비교 가능한 검증 문맥 확보 |
+| 방대한 논문에서 관련 자료를 선별하기 어려움 | BioASQ/PubMed의 MeSH 용어로 어깨 MRI 문서 필터링 | 분석 범위에 맞는 지식 그래프 입력 구성 |
+| LLM 그래프 추출 결과의 오류 가능성 | 문서별 job 상태와 추출·수정 시도 횟수 관리 | 실패 추적과 재검증·재처리 기반 마련 |
+| 모든 채팅 질문에 동일한 RAG 비용 발생 | Router LLM으로 간단 문답·의료 질문과 관련 신체 부위 구분 | 의료 질문에만 문맥 요약·DB 조회·GraphRAG 수행 |
 
 ### 구현 범위
 
@@ -43,11 +58,15 @@ MedicalAI는 이 문제를 하나의 거대한 모델에 맡기지 않고 역할
 - BiomedCLIP 기반 zero-shot 슬라이스 분류
 - Grounding DINO 기반 병변 후보 bounding box 탐지
 - MedSAM 기반 관심 영역 segmentation mask 생성
+- FastAPI 기반 분류·탐지·분할·문장 임베딩 로컬 GPU API
 - 원본 영상·마스크·구조화 메타데이터를 결합한 VLM 판독
-- KoSimCSE 임베딩과 PostgreSQL `pgvector` 기반 의료 지식 검색
-- RAG 문맥을 이용한 LLM 최종 보고서 검증
+- PubMed/BioASQ 논문의 MeSH 기반 어깨 MRI 문서 수집
+- LLM 기반 의료 엔티티·관계 추출과 문서별 GraphRAG 작업 상태 관리
+- KoSimCSE 임베딩과 PostgreSQL `pgvector` 기반 그래프·문서 검색
+- GraphRAG 문맥을 이용한 LLM 최종 보고서 검증
 - 사용자별 분석 결과 저장 및 의료 데이터 기반 후속 채팅
 - JWT·쿠키 기반 로그인과 Streamlit 멀티페이지 UI
+- RAG 수집·그래프화 진행률, 단계별 로그, 품질 지표를 표시하는 운영 대시보드
 
 ---
 
@@ -61,30 +80,38 @@ flowchart LR
         UI --> Auth["Member Service"]
         UI --> Medical["Medical Service"]
         UI --> Chat["Chat Service"]
+        UI --> RAGOps["RAG Control Center"]
         Medical --> DICOM["DICOM Processor"]
         Medical --> VisionClient["Vision API Client"]
         Medical --> AIClient["VLM / LLM Client"]
-        Medical --> RAG["RAG Service"]
+        Medical --> RAG["GraphRAG Service"]
         Chat --> Router["Router LLM"]
-        Chat --> RAG
+        Chat -->|"medical questions only"| RAG
         Chat --> AIClient
+        RAGOps --> RAGPipeline["GraphRAG Build Pipeline"]
     end
 
-    subgraph VISION["Local Vision Inference API · FastAPI"]
-        VisionClient --> CLIP["BiomedCLIP<br/>Slice Classification"]
-        CLIP --> DINO["Grounding DINO<br/>Object Detection"]
-        DINO --> SAM["MedSAM<br/>Segmentation"]
+    subgraph APIS["FastAPI Services"]
+        VisionClient --> LocalGPU["Local GPU API · :8000"]
+        RAG --> LocalGPU
+        LocalGPU --> CLIP["BiomedCLIP"]
+        LocalGPU --> DINO["Grounding DINO"]
+        LocalGPU --> SAM["MedSAM"]
+        LocalGPU --> Embed["KoSimCSE Embedding"]
+        RAGPipeline --> DataAPI["RAG Data API · :8001"]
     end
 
-    subgraph KNOWLEDGE["Knowledge & Persistence"]
-        RAG --> Embed["KoSimCSE<br/>768-d Embedding"]
-        Embed <--> PG[("PostgreSQL<br/>pgvector")]
-        Auth <--> PG
-        Medical <--> PG
-        Chat <--> PG
-        HF["Hugging Face<br/>MedQuAD + Papers"] --> Stage["Staging Versions"]
-        Stage --> Prod["Active Production Version"]
-        Prod --> PG
+    subgraph KNOWLEDGE["GraphRAG & Persistence"]
+        HF["Hugging Face<br/>PubMed BioASQ"] --> DataAPI
+        DataAPI --> Filter["Shoulder + MRI<br/>MeSH Filter"]
+        Filter --> Docs["Paper Chunks"]
+        RAGPipeline --> LLMGraph["LLM Entity / Relation Extraction"]
+        Docs --> LLMGraph
+        LLMGraph --> GraphDB[("PostgreSQL + pgvector<br/>Documents · Jobs · Entities · Relations")]
+        RAG --> GraphDB
+        Auth <--> GraphDB
+        Medical <--> GraphDB
+        Chat <--> GraphDB
     end
 
     SAM --> AIClient
@@ -95,13 +122,15 @@ flowchart LR
 
 | Layer | 주요 모듈 | 책임 |
 | --- | --- | --- |
-| Presentation | `home.py`, `view/` | 로그인, 페이지 라우팅, 파일 업로드, 진행 상태, 채팅 스트리밍 |
-| Application Service | `services/` | 분석 유스케이스 조정, RAG 검색, 채팅 라우팅, 인증 |
+| Presentation | `home.py`, `view/` | 로그인, 페이지 라우팅, 파일 업로드, RAG 진행 상태, 채팅 스트리밍 |
+| Application Service | `services/` | MRI 분석, GraphRAG 구축·검색, 채팅 라우팅, 인증 |
 | Medical Image Processing | `modules/dicomdir_processor.py`, `modules/image_analysis_pipeline.py` | DICOM 로드, 시리즈 그룹화, 영상 정규화, 비전 단계 연결 |
 | AI Gateway | `modules/ai_processor.py` | Vision API, Router LLM, VLM, LLM 요청 규격 통합 |
-| Vision Inference | `modules/local_vision_api.py` | BiomedCLIP·Grounding DINO·MedSAM 추론 및 GPU 수명주기 관리 |
+| Local AI Inference | `api/local_gpu_api.py` | BiomedCLIP·Grounding DINO·MedSAM·KoSimCSE 추론 및 GPU 수명주기 관리 |
+| RAG Data Collection | `api/get_rag_data_api.py` | PubMed/BioASQ 다운로드, MeSH 필터링, 문서 청크 생성 |
+| GraphRAG | `services/medical_service.py`, `services/rag_service.py` | 그래프 추출·검증·저장, 엔티티 우선 문서 검색, 검증 문맥 구성 |
 | Persistence | `modules/db_repository.py` | PostgreSQL connection pool, 쿼리, 트랜잭션 |
-| Domain Model | `models/` | 사용자, 분석 결과, 버전, AI payload DTO |
+| Domain Model | `models/` | 사용자, 분석 결과, AI payload DTO |
 
 이 구조에서 Streamlit 화면은 모델을 직접 제어하지 않습니다. `MedicalService`가 분석 흐름을 조정하고, 이미지 처리와 외부 AI 호출, 검색, 저장을 각각 독립 모듈에 위임합니다.
 
@@ -118,7 +147,7 @@ sequenceDiagram
     participant DICOM as DICOM Processor
     participant Vision as Vision API
     participant VLM as VLM
-    participant RAG as pgvector RAG
+    participant RAG as GraphRAG
     participant LLM as Validation LLM
     participant DB as PostgreSQL
 
@@ -135,7 +164,7 @@ sequenceDiagram
     Service->>VLM: 원본 영상 + 마스크 + AI 메타데이터
     VLM-->>Service: 판독 초안
     Service->>RAG: 초안 기반 검색 질의
-    RAG-->>Service: 관련 Q&A + 논문 Top-k
+    RAG-->>Service: 관련 논문 + 엔티티·관계 Top-k
     Service->>LLM: 초안 + 검색 문맥 검증
     LLM-->>Service: 최종 의료 보고서
     Service->>DB: 사용자별 결과 저장
@@ -195,17 +224,17 @@ request lock
 
 `asyncio.Lock`으로 동시 요청의 모델 교체 충돌을 방지하고, `active_model` 상태로 둘 이상의 모델이 동시에 적재되는 실수를 차단합니다. 처리량보다 **예측 가능한 VRAM 사용량**을 우선한 프로토타입 설계입니다.
 
-### 4. RAG 기반 보고서 검증
+### 4. GraphRAG 기반 보고서 검증
 
-VLM 초안을 그대로 검색하지 않고 LLM이 임상적으로 중요한 소견만 남긴 검색 문장으로 먼저 재작성합니다. 검색 문장은 KoSimCSE로 정규화된 768차원 벡터가 되고, 활성 production 버전 안에서 코사인 유사도를 계산합니다.
+VLM 초안을 그대로 검색하지 않고 LLM이 임상적으로 중요한 소견만 남긴 검색 문장으로 먼저 재작성합니다. 환자 메타데이터를 결합한 검색 문장은 KoSimCSE 벡터가 되고, `pgvector`의 코사인 거리로 관련 엔티티와 논문을 찾습니다.
 
 ```sql
-1 - (embedding <=> query_vector) >= 0.75
+1 - (embedding <=> query_vector) >= 0.25
 ORDER BY embedding <=> query_vector
-LIMIT 3
+LIMIT 10  -- entity candidates
 ```
 
-Q&A와 논문에서 각각 최대 3건을 가져오며, 검증 LLM에는 검색 문맥이 해부학적 부위나 병리와 맞지 않으면 폐기하도록 지시합니다. 즉, RAG를 판독 결과를 무조건 덮어쓰는 정답지가 아니라 **불일치와 과도한 추론을 점검하는 검증 레이어**로 사용합니다.
+엔티티 검색 결과의 `job_id`로 연결된 논문을 최대 5건 조회하고, 각 논문의 의료 엔티티와 방향성 관계를 함께 검증 문맥으로 구성합니다. GraphRAG는 판독 결과를 무조건 덮어쓰는 정답지가 아니라 **용어 오류, 논리적 불일치, 과도한 추론을 점검하는 검증 레이어**로 사용합니다.
 
 ---
 
@@ -213,21 +242,20 @@ Q&A와 논문에서 각각 최대 3건을 가져오며, 검증 LLM에는 검색 
 
 ```mermaid
 flowchart TD
-    Q["사용자 질문 + 최근 문맥"] --> Router["Router LLM"]
-    Router --> Decision{"Retrieval required?"}
-    Decision -->|No| Direct["Direct answer"]
-    Decision -->|Yes| Source{"Source routing"}
-    Source --> QA["Medical Q&A"]
-    Source --> Paper["Medical Papers"]
-    Source --> Both["Q&A + Papers"]
-    Router --> Part["Body-part routing"]
-    Part --> Report["사용자별 저장 판독문"]
-    QA --> Context["Prompt Context"]
-    Paper --> Context
-    Both --> Context
-    Report --> Context
+    Q["사용자 질문 + 최근 문맥"] --> Chat["Chat Service"]
+    Chat --> Router["Router LLM"]
+    Router --> Decision{"의료 정보 필요?"}
+    Decision -->|"No · 간단 문답"| Direct["Direct Prompt"]
     Direct --> LLM["Medical LLM"]
-    Context --> LLM
+    Decision -->|"Yes · 의료 질문"| Summary["최근 문맥 요약"]
+    Decision -->|"Yes · 의료 질문"| Part["신체 부위 식별"]
+    Part --> DB["부위별 사용자 의료 데이터 조회"]
+    Summary --> Case["질문 + 문맥 요약 + 사용자 의료 데이터"]
+    DB --> Case
+    Case --> GraphRAG["GraphRAG 근거 검색"]
+    GraphRAG --> Evidence["관련 논문 + 엔티티 + 관계"]
+    Evidence --> Prompt["종합 프롬프트 구성"]
+    Prompt --> LLM
     LLM --> Stream["Streamlit streaming response"]
 ```
 
@@ -235,39 +263,40 @@ Router는 질문마다 다음 정보를 JSON으로 반환합니다.
 
 | 필드 | 사용 목적 |
 | --- | --- |
-| `context_relation` | 이전 대화의 연속 질문인지 새 주제인지 구분 |
-| `retrieval_required` | 외부 의료 지식 검색 필요 여부 |
-| `sources` | `qa`, `paper` 또는 두 저장소 선택 |
-| `body_part` | 사용자 판독 기록 중 관련 부위만 선택 |
+| `context_relation` | 최근 문맥과 이어지는 질문인지 새 주제인지 구분 |
+| `retrieval_required` | 간단 문답인지 의료 근거가 필요한 질문인지 구분 |
+| `body_part` | DB에서 조회할 사용자 의료 데이터의 신체 부위 식별 |
 | `reasoning_level` | 질문 복잡도 표현 |
-| `route` | direct / Q&A / paper / hybrid 실행 경로 결정 |
+| `route` | direct / medical(GraphRAG) 실행 경로 결정 |
 
-검색이 필요한 경우에만 임베딩과 pgvector 조회를 수행하고, 특정 신체 부위가 식별되면 해당 사용자의 저장된 판독 결과를 함께 문맥에 추가합니다.
+간단 문답은 별도의 문맥 요약이나 검색 없이 사용자 질문을 바로 Medical LLM에 전달해 응답합니다.
+
+의료 정보가 필요한 질문은 최근 대화 문맥을 한 번 요약해 컨텍스트를 관리하고, Router가 식별한 신체 부위에 해당하는 사용자 의료 데이터를 DB에서 조회합니다. 질문·문맥 요약·사용자 의료 데이터를 기반으로 GraphRAG에서 관련 논문과 의료 엔티티·관계를 검색한 뒤, 모든 정보를 종합 프롬프트에 담아 Medical LLM에 전달합니다. 현재 지식 소스는 PubMed 논문 기반 GraphRAG로 단일화되어 있습니다.
 
 ---
 
-## RAG 데이터 아키텍처
+## GraphRAG 데이터 아키텍처
 
 ```mermaid
 flowchart LR
-    MQ["MedQuAD"] --> Clean["Q&A 결합"]
-    MP["Medical Papers"] --> Chunk["Abstract 1,000자 청킹"]
-    Clean --> Embed["KoSimCSE Embedding"]
-    Chunk --> Embed
-    Embed --> Stage[("Staging<br/>날짜별 버전")]
-    Stage --> FIFO["최근 3개 버전 유지"]
-    FIFO --> Select["관리자 버전 선택"]
-    Select --> Prod[("Production")]
-    Prod --> Active["active = true"]
-    Active --> Search["서비스 검색"]
+    HF["PubMed BioASQ 2022"] --> Filter["Shoulder + MRI<br/>MeSH Filter"]
+    Filter --> Chunk["Title + Abstract Chunk"]
+    Chunk --> DocEmbed["KoSimCSE Document Embedding"]
+    DocEmbed --> Docs[("graph_documents")]
+    Docs --> Job[("graph_document_jobs")]
+    Job --> Extract["LLM Entity / Relation Extraction"]
+    Extract --> Validate["Schema Validation + Retry State"]
+    Validate --> EntityEmbed["Entity Embedding"]
+    EntityEmbed --> Graph[("graph_entities<br/>graph_relationships")]
+    Graph --> Search["Entity-first GraphRAG Search"]
 ```
 
-학습·수집 데이터의 변경과 실제 검색 트래픽을 분리하기 위해 staging과 production을 나눴습니다.
+`api/get_rag_data_api.py`는 `jmhb/pubmed_bioasq_2022` Parquet 데이터를 배치로 읽고, MeSH 용어에 shoulder와 MRI가 모두 포함된 논문을 선별합니다. `MedicalService.run_rag_pipeline()`은 문서를 저장한 뒤 LLM으로 허용된 의료 엔티티와 관계를 추출·검증합니다.
 
-- Hugging Face 원천 데이터는 날짜를 버전 키로 staging 테이블에 저장합니다.
-- staging에는 최근 3개 버전만 유지합니다.
-- 관리 화면에서 선택한 버전만 production으로 승격합니다.
-- 검색 쿼리는 `prod_version_info.active = true`인 버전만 참조합니다.
+- 문서와 문서 임베딩은 `graph_documents`에 저장합니다.
+- `graph_document_jobs`는 추출 상태, 추출 횟수, 수정 횟수, 마지막 오류를 기록합니다.
+- 유효한 엔티티와 방향성 관계만 그래프 테이블에 저장하고 검색 문맥으로 사용합니다.
+- Streamlit RAG Control Center는 파이프라인 진행률, 단계별 경과 시간, 로그와 데이터 건수를 표시합니다.
 
 ### 주요 테이블
 
@@ -275,9 +304,10 @@ flowchart LR
 | --- | --- | --- |
 | Account | `member`, `member_profile` | 로그인 계정과 사용자 프로필 |
 | Medical Record | `mediinfo` | 사용자별 파일명, modality, 부위, 최종 보고서 |
-| RAG Staging | `medical_qa_knowledge_staging`, `medical_paper_chunks_staging` | 날짜별 수집·임베딩 결과 |
-| Version Control | `prod_version_info` | production 버전과 활성 상태 |
-| RAG Production | `medical_qa_knowledge_prod`, `medical_paper_chunks_prod` | 온라인 검색 대상 |
+| Graph Documents | `graph_documents` | PubMed 문서, 메타데이터, 문서 임베딩 |
+| Extraction Jobs | `graph_document_jobs` | 문서별 그래프 추출 상태와 재시도 정보 |
+| Graph Entities | `graph_entities` | 의료 엔티티, 유형, 설명, 엔티티 임베딩 |
+| Graph Relations | `graph_relationships` | 엔티티 사이의 방향성 의료 관계 |
 
 ERD 원본은 [`database/medicalAI.vuerd`](database/medicalAI.vuerd)에서 확인할 수 있습니다.
 
@@ -287,14 +317,14 @@ ERD 원본은 [`database/medicalAI.vuerd`](database/medicalAI.vuerd)에서 확�
 
 | Category | Technology | 사용 지점 |
 | --- | --- | --- |
-| UI | Streamlit, Pandas | 멀티페이지 UI, 진행 상태, 분석 결과 표, 채팅 |
-| API | FastAPI, Uvicorn, Requests | 로컬 비전 추론 서버와 AI API 통신 |
+| UI | Streamlit, Pandas | 멀티페이지 UI, RAG 운영 대시보드, 분석 결과 표, 채팅 |
+| API | FastAPI, Uvicorn, Requests | 로컬 GPU 추론 API, RAG 데이터 수집 API, AI API 통신 |
 | Medical Imaging | pydicom, NumPy, Pillow | DICOM 로드, pixel normalization, PNG 변환 |
 | Vision AI | BiomedCLIP, Grounding DINO, MedSAM | 분류, 탐지, 분할 |
-| Generative AI | MedGemma, OpenAI-compatible streaming API | 라우팅, VLM 판독, 검색 질의 재작성, 최종 검증 |
-| Embedding | `BM-K/KoSimCSE-roberta-multitask` | 768차원 한국어 문장 임베딩 |
-| Data | PostgreSQL, pgvector, psycopg pool | 사용자 결과, RAG 벡터 검색, 버전 관리 |
-| Data Source | Hugging Face Datasets | MedQuAD, Medical Papers 수집 |
+| Generative AI | MedGemma, OpenAI-compatible streaming API | 라우팅, VLM 판독, 그래프 추출, 검색 질의 재작성, 최종 검증 |
+| Embedding | `BM-K/KoSimCSE-roberta-multitask` | 문서·엔티티·검색 질의 벡터화 |
+| Data | PostgreSQL, pgvector, psycopg pool | 사용자 결과, GraphRAG 벡터 검색, 작업 상태 관리 |
+| Data Source | Hugging Face Hub, PyArrow | PubMed BioASQ Parquet 스트리밍·필터링 |
 | Auth | PyJWT, Cookie Manager | 1시간 JWT 로그인 세션 |
 
 ---
@@ -305,32 +335,55 @@ ERD 원본은 [`database/medicalAI.vuerd`](database/medicalAI.vuerd)에서 확�
 MedicalAI/
 ├── home.py                          # Streamlit 진입점 및 인증 기반 라우팅
 ├── config.py                        # 모델·API·RAG 설정
+├── api/
+│   ├── local_gpu_api.py             # 비전 모델·KoSimCSE 로컬 추론 API (:8000)
+│   └── get_rag_data_api.py          # PubMed/BioASQ RAG 데이터 API (:8001)
 ├── database/
 │   └── medicalAI.vuerd              # PostgreSQL ERD
 ├── models/
 │   ├── ai_payload.py                # AI 요청 DTO
-│   ├── mediinfo.py                  # 분석 결과·RAG 버전 DTO
+│   ├── mediinfo.py                  # 분석 결과 DTO
 │   ├── member.py                    # 사용자·세션 DTO
 │   └── chatDto.py                   # 채팅 DTO
 ├── modules/
 │   ├── dicomdir_processor.py        # DICOM ZIP 탐색 및 시리즈 그룹화
 │   ├── image_analysis_pipeline.py   # Classification → Detection → Segmentation
-│   ├── local_vision_api.py          # FastAPI 기반 GPU 비전 추론 서버
-│   ├── ai_processor.py              # Vision/VLM/LLM API gateway
-│   ├── sentence_transformer.py      # KoSimCSE 임베딩
+│   ├── ai_processor.py              # Vision/VLM/LLM/RAG API gateway
 │   └── db_repository.py             # DB connection pool 및 트랜잭션
 ├── services/
-│   ├── medical_service.py           # MRI 분석·검증·저장 오케스트레이션
-│   ├── rag_service.py               # pgvector 유사도 검색
+│   ├── medical_service.py           # MRI 분석·GraphRAG 구축·검증 오케스트레이션
+│   ├── rag_service.py               # 엔티티 우선 GraphRAG 검색
 │   ├── chat_service.py              # Router 기반 조건부 RAG 채팅
 │   └── member_service.py            # JWT 로그인
 ├── view/
 │   ├── login.py
-│   ├── lobby.py                     # RAG 동기화·버전 승격
+│   ├── lobby.py                     # RAG 파이프라인 운영 대시보드
+│   ├── ui_theme.py                  # 공통 Streamlit 테마
 │   ├── DICOM_Parsing.py             # 파일 분석
 │   └── chat.py                      # 스트리밍 채팅
-└── practice/                        # 모델·UI 검증용 실험 코드
+└── practice/
+    ├── gaussian.py                  # Gaussian Blur·Canny 실습
+    ├── sample_image/                # 원본·노이즈·블러·엣지 결과 이미지
+    └── ...                          # DICOM·Vision·RAG·Router·UI 실험 코드
 ```
+
+---
+
+## Practice 실습
+
+`practice/`에는 운영 코드에 반영하기 전에 데이터 처리, 모델 연결, 검색 흐름과 UI 동작을 작은 단위로 확인한 실험 코드가 모여 있습니다.
+
+| 실습 영역 | 관련 파일 | 확인한 내용 |
+| --- | --- | --- |
+| OpenCV 영상 처리 | `gaussian.py`, `sample_image/` | 노이즈 영상에 Gaussian Blur를 적용하고 Canny 임계값에 따른 엣지 검출 결과 비교 |
+| DICOM 전처리·백본 | `backbone_practice.py`, `CNN.py`, `ViT.py` | ZIP/DICOM 로드, 시리즈 그룹화·정렬, 픽셀 정규화, CNN·ViT 입력 텐서와 특징 추출 확인 |
+| Vision Cascade | `detectaion_practice.py` | Classification → Detection → Segmentation API 요청과 메타데이터 전달 검증 |
+| MRI·VLM 연동 | `MRI_Parsing.py`, `run_mri_parsing.py`, `run_mri_parsing_plt.py` | DICOM 파싱, 이미지 변환, 멀티프레임 VLM 요청, Streamlit 분석 화면 흐름 확인 |
+| RAG 데이터 처리 | `get_RAG_data.py`, `get_data.py`, `get_data_huggingface.py` | 의료 데이터 다운로드, 어깨 MRI 필터링, 청킹·임베딩, 그래프 추출 프롬프트 실험 |
+| Router·인프라 | `router_test.py`, `sentence_transformer.py`, `db_connection_test.py`, `gpu_using_status.py` | 질문 라우팅, 임베딩 출력, DB 조회, CUDA 메모리 사용량 확인 |
+| Streamlit UI | `ui_test.py`, `new_lobby.py` | dialog, query parameter, 격리 HTML 컴포넌트와 RAG 관리 화면 시안 검증 |
+
+OpenCV 결과 이미지는 `practice/sample_image/`에 저장되며, 원본·노이즈 이미지와 블러·민감/엄격 임계값의 엣지 결과를 함께 비교할 수 있습니다.
 
 ---
 
@@ -372,6 +425,8 @@ JWT_SECRET_KEY=<long-random-secret>
 # Optional
 VISION_API_BASE_URL=http://127.0.0.1:8000
 VISION_DEVICE=cuda:0
+EMBEDDING_DEVICE=cuda:0
+RAG_DATA_API_URL=http://127.0.0.1:8001/v1/get_rag_data
 ```
 
 VLM/LLM API 주소와 모델 설정은 현재 `config.py`에서 관리합니다. 실제 배포 시에는 엔드포인트도 환경 변수 또는 secret manager로 분리해야 합니다.
@@ -386,13 +441,19 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 ### 4. 서버 실행
 
-터미널 1 — Vision API:
+터미널 1 — Local GPU API:
 
 ```bash
-uvicorn modules.local_vision_api:app --host 127.0.0.1 --port 8000
+uvicorn api.local_gpu_api:app --host 127.0.0.1 --port 8000
 ```
 
-터미널 2 — Streamlit:
+터미널 2 — RAG Data API:
+
+```bash
+uvicorn api.get_rag_data_api:app --host 127.0.0.1 --port 8001
+```
+
+터미널 3 — Streamlit:
 
 ```bash
 streamlit run home.py
@@ -401,10 +462,10 @@ streamlit run home.py
 ### 5. 사용 순서
 
 1. 테스트 사용자와 프로필을 DB에 준비하고 로그인합니다.
-2. 대시보드에서 의료 Q&A와 논문 데이터를 동기화합니다.
-3. staging 버전 하나를 production 활성 버전으로 승격합니다.
+2. RAG Control Center에서 PubMed 논문을 수집하거나 미처리 문서의 그래프화를 재시도합니다.
+3. 진행률과 단계별 로그에서 문서·엔티티·관계 저장 결과를 확인합니다.
 4. 파일 분석 화면에서 DICOM ZIP을 업로드합니다.
-5. Vision AI, VLM, RAG, LLM 검증 결과가 `mediinfo`에 저장됩니다.
+5. Vision AI, VLM, GraphRAG, LLM 검증 결과가 `mediinfo`에 저장됩니다.
 6. 채팅 화면에서 저장된 판독 결과를 바탕으로 후속 질문을 입력합니다.
 
 ---
@@ -418,9 +479,9 @@ streamlit run home.py
 | DICOM 분석 | `PixelData`가 있는 MR 중심 | DICOMDIR 경로 통합, CR/CT 등 modality 확장 |
 | Vision Cascade | 분류→탐지→분할 연결 | 질환·부위별 label taxonomy와 정량 평가 |
 | GPU 관리 | 단일 모델 순차 적재 | warm pool 또는 독립 model worker 성능 비교 |
-| RAG | source별 Top-3, similarity 0.75 | metadata filter, reranker, 출처 표시 |
-| 데이터 버전 | staging 최근 3개 + active production | migration, idempotent promotion, rollback |
-| 의료 채팅 | Router와 사용자 판독문·RAG 연동 | 대화 영속화, 검사 선택, 요약 로직 보강 |
+| GraphRAG 검색 | 엔티티 Top-10 → 연결 논문 Top-5, similarity 0.25 | metadata filter, reranker, 출처 표시, 검색 품질 평가 |
+| 그래프 구축 | 문서별 상태·추출/수정 횟수 기록 | 배치 처리 보강, 재검증 경로 완성, 멱등성·복구 전략 |
+| 의료 채팅 | 간단 문답 직행 + 의료 질문의 문맥 요약·부위별 DB 조회·GraphRAG 연동 | 대화 영속화, 검사 선택, 장기 문맥 요약 전략 보강 |
 | 인증 | JWT + 쿠키 | 비밀번호 해시, 권한 분리, 토큰 폐기 |
 | 품질 보증 | 수동 기능 검증 | unit/integration/E2E test와 모델 평가 지표 |
 
@@ -439,7 +500,7 @@ streamlit run home.py
 
 - 생성형 AI 하나에 의존하지 않고 **분류·탐지·분할·생성·검색을 책임별로 조합한 설계**
 - 제한된 GPU 자원에서 여러 의료 비전 모델을 운영하기 위한 **명시적 모델 수명주기 관리**
-- 데이터 수집과 온라인 검색을 분리한 **RAG staging / production 버전 전략**
+- 문서·작업·엔티티·관계를 분리하고 실패를 추적하는 **상태 기반 GraphRAG 구축 전략**
 - 질문 특성에 따라 검색 비용과 문맥을 조절하는 **LLM Router 기반 조건부 RAG**
 - UI, 서비스, AI gateway, 추론 서버, 데이터 계층을 나눈 **확장 가능한 모듈 구조**
 
