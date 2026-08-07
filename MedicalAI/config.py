@@ -2,7 +2,7 @@ import os
 VLM_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/transformers/image/completions"
 VLM_NUM_PREDICT = 8192
 VLM_NUM_CTX = 32768
-VLM_MAX_TOKEN = 2048
+VLM_MAX_TOKEN = 1024
 VLM_THINK = False
 
 LLM_API_URL = "https://overrate-comprised-outfield.ngrok-free.dev/v1/transformers/chat/completions"
@@ -23,7 +23,7 @@ DEFAULT_EMBEDDING_MODEL = "BM-K/KoSimCSE-roberta-multitask"
 QA_DATASET_MODEL = "lavita/MedQuAD"
 PAPER_DATASET_MODEL = "ahmedabdelwahed/Medical_papers_title_and_abstract_NLP_dataset"
 
-RAG_SIMILARITY = "0.75"
+RAG_SIMILARITY = "0.25"
 
 VISION_API_BASE_URL = os.getenv("VISION_API_BASE_URL", "http://127.0.0.1:8000")
 CLASSIFICATION_API_URL = os.getenv(

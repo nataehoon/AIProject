@@ -6,6 +6,7 @@ import json
 import config
 from models.ai_payload import AI_Payload
 from typing import List, Dict, Any
+import traceback
 
 def run_router_llm(chatMessage: List[Dict[str, str]], stream: bool = True):
     llm_payload = AI_Payload(
@@ -221,15 +222,23 @@ def segmentation_api(segmentation_info: list[dict[str, Any]]):
     return response.json()
 
 def embedding_api(texts: list[str]):
+    try:
+        response = requests.post(config.EMBEDDING_API_URL, json={"texts": texts})
+        response.raise_for_status()
 
-    response = requests.post(config.EMBEDDING_API_URL, json={"texts": texts})
-    response.raise_for_status()
-
-    return response.json()["embeddings"]
+        return response.json()["embeddings"]
+    except Exception as e:
+        print(f"embedding error: {e}")
+        traceback.print_exc()
 
 def rag_data_api():
+    try:
+        response = requests.post(config.RAG_DATA_API_URL)
+        response.raise_for_status()
 
-    response = requests.post(config.RAG_DATA_API_URL)
-    response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        print(f"rag_data_api 에러: {e}")
+        return None
 
-    return response.json()
+    

@@ -48,6 +48,12 @@ apply_dashboard_theme(
     [data-testid="stFileUploaderDropzoneInstructions"] small {
         display:none!important;
     }
+    .st-key-dicom_upload_card,
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.st-key-dicom_upload_card) {
+        border-color:#e5eaf0!important;
+        background:#ffffff!important;
+        box-shadow:0 2px 10px rgba(21,36,58,.035);
+    }
     .analysis-status-card {
         min-height:318px;
         padding:1.05rem 1.1rem;
@@ -502,7 +508,7 @@ render_section_heading(
 
 upload_col, workflow_col = st.columns([0.78, 1.22], gap="large")
 with upload_col:
-    with st.container(border=True):
+    with st.container(border=True, key="dicom_upload_card"):
         st.markdown(
             '<div class="upload-panel-title">DICOM 파일 업로드</div>'
             '<div class="upload-panel-copy">한 번에 ZIP 파일 1개만 선택할 수 있습니다.</div>',
